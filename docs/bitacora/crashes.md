@@ -539,3 +539,6 @@ ningún crash. El gatillo no está separado de lo acumulado.
 **Lo que igual se hizo**: `borrarSecuencia` espera 3 s después de `deleteSequence` y antes de releer. No es un umbral
 medido, y el comentario lo dice: era la única escritura del panel que volvía sin NINGÚN espaciado, y por el transporte
 directo no hay otra pausa. Va en el panel para que valga por MCP y por `enviar` igual. No agrega transacciones.
+
+Los verbos primos, medidos el mismo día: `duplicarSecuencia` y `renombrarSecuencia` seguidos al instante de un
+armado en otra secuencia, 21 vueltas de cada uno y 553 transacciones en la sesión, sin un crash. No llevan espera.
