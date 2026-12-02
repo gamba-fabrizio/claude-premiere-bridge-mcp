@@ -5483,7 +5483,7 @@ titulo("exportar: modo sin default, .mov en cola, cancelación y reposición en 
           require: (m) => (m === "os" ? { homedir: () => "/Users/x" } : null),
           getProyectoYSecuencia: async () => ({ project, sequence }),
           aSegundos: sg, aTick: tk, A_MEDIAS: {}, setTimeout: (f) => { pasar(); f(); }, transaccion: (p, f, n) => p.executeTransaction(f, n),
-          TICKS_POR_SEGUNDO: T
+          TICKS_POR_SEGUNDO: T, SESION: { exportes: 0, frames: 0 }
         };
         vm.runInNewContext(${JSON.stringify(constEstado)} + "\\n" + fuentes.join("\\n") + "\\nthis.f = exportar;", ctx);
         const out = { txs, llamadas: 0 };
@@ -7978,6 +7978,56 @@ titulo("`subclip` toma sólo el stream que el medio tiene, y cuenta los Cmd+Z de
   }
 }
 
+/*
+ * LO DEL ARMADO EN TANDA (2026-12-02, un reporte de uso del 29/11). `borrarSecuencia` era la única escritura que
+ * volvía sin espaciado, y por el transporte directo no hay otra pausa: espera DESPUÉS de borrar y ANTES de releer.
+ * `transicion` por `segundos` acepta la cola del último clip —el caso del hueco, ya medido—, y reintenta UNA vez si
+ * el clip se invalidó, sólo con el conteo sin moverse, contando cada transacción en la que entró.
+ */
+titulo("`borrarSecuencia` espera antes de volver, y `transicion` toma la cola del último clip y reintenta una vez");
+{
+  const sinC = (t) => (t || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  const bs = sinC(cuerpoDeFuncion(srcComandos, "async function borrarSecuencia("));
+  const tr = sinC(cuerpoDeFuncion(srcComandos, "async function transicion("));
+  const ms = /const MS_TRAS_BORRAR_SECUENCIA = (\d+);/.exec(srcComandos);
+  const iDel = bs.indexOf("project.deleteSequence("), iEsp = bs.indexOf("MS_TRAS_BORRAR_SECUENCIA"), iRel = bs.indexOf("project.getSequences()", iDel);
+  const iCond = tr.indexOf("despues === antes && excepcion && /no longer valid/i.test(excepcion)");
+  if (!bs || !tr) {
+    mal("no se encontró `borrarSecuencia` o `transicion` para revisarlos");
+  } else if (!ms || Number(ms[1]) < 1000 || iDel === -1 || !(iEsp > iDel) || !(iRel > iEsp) || !/await new Promise\(\(r\) => setTimeout\(r, MS_TRAS_BORRAR_SECUENCIA\)\)/.test(bs)) {
+    mal("`borrarSecuencia` vuelve sin esperar después de borrar", "era la única escritura sin espaciado, y por el transporte directo la que sigue arranca pegada: " + JSON.stringify({ ms: ms && ms[1], iDel: iDel, iEsp: iEsp, iRel: iRel }));
+  } else if (/bordes\.length - 1 && ini === false/.test(tr) || !/la cola del último en/.test(tr)) {
+    mal("`transicion` por `segundos` vuelve a excluir la cola del último clip, o el error no la nombra", "no tiene vecino: es el caso del hueco, y por `indice` ya andaba");
+  } else if (iCond === -1 || (tr.match(/intentar\(/g) || []).length !== 2 || tr.indexOf("intentar(otro)") < iCond) {
+    mal("el reintento de `transicion` no es UNO solo, o no exige que el conteo siga igual", "sin esa condición puede quedar una transición doble");
+  } else if (!/entradas\+\+;\s*ok = transaccion\(/.test(tr) || !/\$\{entradas\} Cmd\+Z/.test(tr)) {
+    mal("`transicion` no cuenta las transacciones en las que entró", "con el reintento pueden ser dos, y decía «UN Cmd+Z la saca»");
+  } else {
+    ok("`borrarSecuencia` espera " + ms[1] + " ms tras borrar; `transicion` acepta la cola del último clip y reintenta una vez, contando los Cmd+Z");
+  }
+}
+
+/*
+ * EL PRIMER EXPORT DE LA SESIÓN SIN UN `frame` ANTES SE AVISA (2026-12-02, un reporte de uso del 1/12): salió con
+ * «Media pending» sobre un título pesado y el verbo dijo «confirmado en disco». No se reprodujo, así que no hay
+ * calentamiento automático —sería una cura sin medir—: el verbo avisa, y `frame` cuenta para no avisar de más.
+ */
+titulo("`exportar` avisa el primer export de la sesión sin un `frame` antes, y no exporta nada de más");
+{
+  const sinC = (t) => (t || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  const ex = sinC(cuerpoDeFuncion(srcComandos, "async function exportar("));
+  const fr = sinC(cuerpoDeFuncion(srcComandos, "async function frame("));
+  if (!/SESION\.exportes === 0 && SESION\.frames === 0;\s*SESION\.exportes\+\+;/.test(ex) || !/primerExportSinFrame\s*\?\s*" · OJO: es el PRIMER export/.test(ex)) {
+    mal("`exportar` no avisa el primer export de la sesión sin un `frame` antes", "salió con «Media pending» y el verbo dijo «confirmado en disco»");
+  } else if (!/SESION\.frames\+\+/.test(fr)) {
+    mal("`frame` no cuenta los cuadros de la sesión", "`exportar` avisaría siempre, también después de mirar un cuadro");
+  } else if (/VERBOS\.frame\(|await frame\(/.test(ex)) {
+    mal("`exportar` pide un `frame` por su cuenta", "el calentamiento no está medido: no se reprodujo el cartel ni se probó que un cuadro lo cure");
+  } else {
+    ok("`exportar` avisa el primer export sin `frame`, `frame` lo cuenta, y no hay calentamiento sin medir");
+  }
+}
+
 /* ---------- y las TRANSACCIONES de un lote tambien se espacian ---------- */
 
 /*
@@ -8854,7 +8904,8 @@ titulo("`transicion` conserva lo que costo medirla");
      * 3. TODO adentro de UN `lockedAccess` y sin un solo `await`: creado afuera, el objeto de
      *    transicion se invalida y tira "The script object is no longer valid".
      */
-    const lock = cT.match(/lockedAccess\(\(\)\s*=>\s*\{[\s\S]*?\n\s{4}\}\);/);
+    // La sangría es de 6 desde el 2026-12-02: el bloque vive dentro de `intentar`, que el reintento llama otra vez.
+    const lock = cT.match(/lockedAccess\(\(\)\s*=>\s*\{[\s\S]*?\n\s{4,6}\}\);/);
     const lockLimpio = lock ? !/\bawait\b/.test(lock[0]) : false;
 
     if (!defModerno) {
@@ -10239,6 +10290,7 @@ titulo("`frame`: un PNG tardío no pasa por el cuadro pedido, y no queda tirado"
         const visible = (f) => f.escrituras.filter((e) => e.aparece <= reloj.ahora && e.aparece > f.borrado)
           .sort((a, b) => b.aparece - a.aparece)[0];
         const ctx = {
+          SESION: { exportes: 0, frames: 0 },
           ppro: { Exporter: { exportSequenceFrame: async (seq, ph, nombre, dirBarra) => {
             const dir = dirBarra.replace(/\\/$/, "");
             llamadas.push(dir);

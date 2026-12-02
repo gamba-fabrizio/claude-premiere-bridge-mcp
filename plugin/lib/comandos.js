@@ -661,6 +661,8 @@ async function exportar(params) {
   }
   delete A_MEDIAS.exportar;   // ya se repuso: el despachador no tiene que volver a hacerlo
 
+  const primerExportSinFrame = SESION.exportes === 0 && SESION.frames === 0;
+  SESION.exportes++;
   return {
     resumen:
       `"${sequence.name}" → ${salida}` +
@@ -704,7 +706,22 @@ async function exportar(params) {
            * como "esta tardando". Ahora dice si la cola ARRANCO, que es lo que cambia. */
           (arranque ? textoDeCola(arranque) : "") +
           " · el archivo lo escribe otro proceso, ESTO NO CONFIRMA que se haya exportado") +
-      (intentos.length ? ` · descartadas: ${intentos.length} forma(s)` : ""),
+      (intentos.length ? ` · descartadas: ${intentos.length} forma(s)` : "") +
+      /*
+       * EL PRIMER EXPORT DE LA SESIÓN, SIN UN CUADRO ANTES (2026-12-02, un reporte de uso del 1/12). Tras reiniciar
+       * Premiere, el primer `exportar` salió con el cartel amarillo «Media pending» sobre un título ProRes 4444 —3 de
+       * 21, siempre el primero—, con el archivo válido y este verbo diciendo «confirmado en disco». Con un `frame`
+       * sobre el título antes, el reexport salió limpio; pero ese reexport ya no era el primero, así que no prueba que
+       * el cuadro sea la cura. NO SE REPRODUJO en el proyecto de prueba: dos exports a 4 s de abrir, con un 4444 de 8 s
+       * en disco rápido, limpios. Por eso no hay calentamiento automático: sería una cura sin medir. Se AVISA, que es
+       * lo único cierto: «confirmado» es que el archivo está, no que la imagen esté bien.
+       */
+      (primerExportSinFrame
+        ? " · OJO: es el PRIMER export de esta sesión de Premiere y no se pidió ningún `frame` antes: un medio pesado " +
+          "puede salir con el cartel «Media pending» en un archivo que igual es válido. «Confirmado» es que el archivo " +
+          "está, no que la imagen esté bien: mirá un cuadro del archivo"
+        : ""),
+    primerExportSinFrame: primerExportSinFrame,
     secuencia: sequence.name, salida: salida, modo: modo, via: via, arranqueDeCola: arranque,
     extensionDelPreset: ext, errorDeExtension: extError, tipoDePreset: tipo, devoluciones: devoluciones, ameInstalado: ame,
     rangoPuesto: rangoPuesto, rangoAlCuadro: rangoAlCuadro, rangoRepuesto: rangoRepuesto, noHabiaInOut: noHabiaInOut, aplico: aplico,
@@ -809,7 +826,7 @@ async function limpiarRangos() {
  * estimado, se cuentan las transacciones que corrieron desde que arrancó el panel: todas pasan por
  * `transaccion`, abajo. No arregla nada.
  */
-const SESION = { desde: Date.now(), transacciones: 0, escrituras: 0, contando: true };
+const SESION = { desde: Date.now(), transacciones: 0, escrituras: 0, contando: true, exportes: 0, frames: 0 };
 /* Una transacción de `fijar` es UNA escritura y una de `aplicarMotion` hasta 18: los verbos en tanda
    suman las suyas de más (`sumarEscrituras`). NO hay umbral de aviso a propósito: lo medido el
    2026-09-27 va de ~200 escrituras de una tanda seguida a ~630 de `fijar` espaciado antes de caer, en
@@ -4085,6 +4102,7 @@ async function unaSecuencia(lista, buscado, duracion) {
 }
 
 /** Borra una secuencia del proyecto, por nombre. */
+const MS_TRAS_BORRAR_SECUENCIA = 3000; // cautela, NO un umbral medido: ver el comentario en el cuerpo
 async function borrarSecuencia(params) {
   const project = await ppro.Project.getActiveProject();
   if (!project) throw new Error("No hay un proyecto abierto en Premiere.");
@@ -4098,6 +4116,14 @@ async function borrarSecuencia(params) {
   let excepcion = null;
   try { await project.deleteSequence(objetivo); }
   catch (e) { excepcion = e && e.message ? e.message : String(e); }
+  /* UNA ESPERA DESPUÉS DE BORRAR, POR CAUTELA (2026-12-02, un reporte de uso del 29/11). En un proyecto pesado,
+     `armarSecuencia` a 0,7 s de este borrado tiró Premiere —heap corrupto en una microtarea de UXP—, y con 5 s entre
+     los dos no volvió en cinco temas. NO SE REPRODUJO: en el proyecto de prueba, 80 borrados seguidos de un armado
+     pegado, con la borrada activa y sin estarlo, en ~500 transacciones y sin un crash; y ese día hubo cuatro crashes
+     más de la misma familia, así que el gatillo no está separado de lo acumulado. Lo que sí es cierto es que este
+     verbo era la única escritura que volvía sin ningún espaciado, y por el transporte directo no hay `PAUSA`. Va ACÁ
+     y no en la herramienta para que valga por MCP y por `enviar` igual. No agrega transacciones. */
+  await new Promise((r) => setTimeout(r, MS_TRAS_BORRAR_SECUENCIA));
 
   // La prueba es la lista posterior, no que la llamada no tire.
   const despues = await project.getSequences();
@@ -7343,6 +7369,7 @@ function aBase64(buffer) {
 
 async function frame(params) {
   const { sequence } = await getProyectoYSecuencia();
+  SESION.frames++;   // `exportar` avisa si es el primero de la sesión sin ningún cuadro pedido antes
 
   const settings = await sequence.getSettings();
   const rect = await settings.getVideoFrameRect();
@@ -14546,7 +14573,9 @@ async function transicion(params) {
     for (const b of bordes) {
       for (const [t, i, ini] of [[b.desde, b.i, true], [b.hasta, b.i, false]]) {
         if (t === null || t <= 0.0001) continue;                 // el arranque de la pista no es un corte
-        if (i === bordes.length - 1 && ini === false) continue;   // ni el final
+        /* La cola del ÚLTIMO clip SÍ es un punto válido (un reporte de uso del 29/11): no tiene vecino, y es el caso del hueco,
+           medido el 2026-11-07 —fundido entero, de un lado, terminando en el corte—, que el aviso de abajo ya dice.
+           «Último» por TIEMPO y no por lista: con la pista fuera de orden, el último de la lista es otro. */
         const d = Math.abs(t - params.segundos);
         if (!mejor || d < mejor.d) mejor = { d: d, t: t, i: i, ini: ini };
       }
@@ -14557,7 +14586,8 @@ async function transicion(params) {
         `El corte mas cercano a ${params.segundos}s en ${pista} esta en ${mejor.t.toFixed(2)}s, ` +
         `a ${mejor.d.toFixed(2)}s. Se rechaza por las dudas: poner un fundido en el corte equivocado ` +
         `no tira error y solo se ve reproduciendo. Los cortes son: ` +
-        bordes.slice(1).map((b) => b.desde.toFixed(2)).join(", ") + ".");
+        bordes.slice(1).map((b) => b.desde.toFixed(2)).join(", ") +
+        (bordes.length ? `, y la cola del último en ${Math.max(...bordes.map((b) => b.hasta || 0)).toFixed(2)}` : "") + ".");
     }
     clipIdx = mejor.i; alInicio = mejor.ini; corteEn = mejor.t;
   } else if (typeof params.indice === "number") {
@@ -14731,31 +14761,56 @@ async function transicion(params) {
   }
   const antes = await cuantas();
 
-  let ok = false, excepcion = null;
-  try {
-    project.lockedAccess(() => {
-      const t = ppro.TransitionFactory.createVideoTransition(nombre);
-      const o = new ppro.AddTransitionOptions();
-      o.setDuration(dur);
-      o.setApplyToStart(alInicio);
-      o.setTransitionAlignment(frac);
-      const accion = clip.createAddVideoTransitionAction(t, o);
-      ok = transaccion(project, (a) => { a.addAction(accion); }, "agregar transicion");
-    });
-  } catch (e) { excepcion = String((e && e.message) || e).slice(0, 140); }
-
-  const despues = await cuantas();
+  let ok = false, excepcion = null, entradas = 0;
+  const intentar = (c) => {
+    try {
+      project.lockedAccess(() => {
+        const t = ppro.TransitionFactory.createVideoTransition(nombre);
+        const o = new ppro.AddTransitionOptions();
+        o.setDuration(dur);
+        o.setApplyToStart(alInicio);
+        o.setTransitionAlignment(frac);
+        const accion = c.createAddVideoTransitionAction(t, o);
+        entradas++;   // desde acá se entró en la transacción: es un Cmd+Z, agregue algo o no
+        ok = transaccion(project, (a) => { a.addAction(accion); }, "agregar transicion");
+      });
+      excepcion = null;
+    } catch (e) { excepcion = String((e && e.message) || e).slice(0, 140); }
+  };
+  intentar(clip);
+  let despues = await cuantas();
+  /* UN REINTENTO SI EL CLIP SE INVALIDÓ (2026-12-02, un reporte de uso del 29/11). En un armado en tanda, recién
+     creada la secuencia, a veces contesta «The script object is no longer valid» sin agregar nada, y a mano un
+     reintento a los 3 s anduvo siempre. El clip de arriba se leyó antes de varios await. Se reintenta UNA vez, con el
+     clip RELEÍDO por sus bordes, y sólo si el conteo no se movió: así no puede quedar doble. No se pudo provocar en el
+     proyecto de prueba: el camino lo cubre `test.js`, y el resumen dice cuándo se usó. */
+  let reintento = false;
+  if (despues === antes && excepcion && /no longer valid/i.test(excepcion)) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const frescos = (await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false)) || [];
+    const b = bordes[clipIdx];
+    let otro = null;
+    for (const c of frescos) {
+      if (!c) continue;
+      try {
+        const d = (await c.getStartTime()).seconds, h = (await c.getEndTime()).seconds;
+        if (Math.abs(d - b.desde) < medioCuadro && Math.abs(h - b.hasta) < medioCuadro) { otro = c; break; }
+      } catch (e) { /* sigue */ }
+    }
+    if (otro) { reintento = true; intentar(otro); despues = await cuantas(); }
+  }
   const donde = frac <= 0.05 ? "arranca EN el corte" : frac >= 0.95 ? "TERMINA en el corte"
     : Math.abs(frac - 0.5) < 0.06 ? "centrada en el corte" : `${Math.round(frac * 100)}% adentro`;
 
   const base =
     `${pista} · ${nombre} PEDIDA de ${aSegundos(dur).toFixed(2)}s, ${donde}, en el corte de ` +
     `${corteEn === null ? "?" : corteEn.toFixed(2)}s (${alInicio ? "cabeza" : "cola"} del clip ${clipIdx})` +
-    ` · transiciones ${antes} → ${despues}`;
+    ` · transiciones ${antes} → ${despues}` +
+    (reintento ? " · entró al SEGUNDO intento («no longer valid» en el primero, sin agregar nada)" : "");
 
   if (despues > antes) {
     return {
-      resumen: base + ` · UN Cmd+Z la saca` +
+      resumen: base + (entradas > 1 ? ` · se entró en ${entradas} transacciones: ${entradas} Cmd+Z` : ` · UN Cmd+Z la saca`) +
         ` · el AUDIO NO se toca: la API no tiene transiciones de audio, el crossfade va a mano` +
         (q.dicho && /NO SE CUANTIZ/.test(q.dicho) ? ` · ${q.dicho}` : ` · ${q.dicho}`) + avisoFrac +
         /* El aviso del handle va ANTES del "no se puede releer", porque es la unica cosa que
@@ -14764,6 +14819,7 @@ async function transicion(params) {
         ` · DONDE quedo no se puede releer por API (devuelve null): esto cuenta que aparecio una, no que este bien puesta`,
       puesta: true, pista: pista, corte: corteEn, clip: clipIdx, alInicio: alInicio,
       alineacion: frac, duracion: aSegundos(dur), antes: antes, despues: despues, transaccion: ok,
+      reintento: reintento, transacciones: entradas,
       handleSale: hSale, handleEntra: hEntra,
     };
   }
@@ -14773,6 +14829,7 @@ async function transicion(params) {
       ` · si ese corte YA tenia transicion, Premiere no agrega otra` + porQueNoEntro(bordes, clipIdx, alInicio),
     puesta: false, pista: pista, corte: corteEn, clip: clipIdx, alInicio: alInicio,
     antes: antes, despues: despues, transaccion: ok, excepcion: excepcion,
+    reintento: reintento, transacciones: entradas,
   };
 }
 

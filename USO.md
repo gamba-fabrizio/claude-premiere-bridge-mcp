@@ -139,8 +139,8 @@ en `CLAUDE.md`.
   y el resumen dice cuántos Cmd+Z: como todo verbo que escribe en varias, cuenta las que corrieron.
 - **`subclip` de un medio SIN AUDIO o SIN VIDEO va con `tomar`** (`video` o `audio`): sin pasarlo entra igual,
   pero prueba antes con los dos streams y cada intento es un Cmd+Z más —el resumen los cuenta—. `tomo` dice qué llevó.
-- **`transicion` es solo video** —el crossfade de audio va a mano— y no se relee: el conteo prueba que
-  apareció. Con HUECO del otro lado ignora la alineación; si el handle no da, queda lo posible de cada lado.
+- **`transicion` es solo video** —el crossfade de audio va a mano— y no se relee: el conteo prueba que apareció. Con
+  HUECO del otro lado —también la cola del último clip— ignora la alineación; sin handle, queda lo posible de cada lado.
 - **Con dos efectos del mismo nombre** —dos Lumetri—, pasá `indiceEfecto`: 0 el primero, y `efectos` los
   marca #0, #1. Sin él, las escrituras rebotan y las lecturas leen el primero y lo avisan.
 - **`copiarEfecto` NO copia: COMPARTE la instancia.** Tocar el destino cambia el origen, en otra
@@ -155,8 +155,8 @@ en `CLAUDE.md`.
   entera, así que esa combinación rebota. `lote` no exporta. Si el export se cancela o falla, lo
   dice, no reintenta y repone el in/out. El preset H.264 va de la carpeta `4E49434B_48323634`: el
   mismo nombre en la de QuickTime escribe `.mov`. Respeta los in/out de la secuencia, que
-  `limpiarRangos` saca. El rango pedido va al cuadro más cercano: Premiere corre los dos bordes para el
-  mismo lado y metía un cuadro de más. Y el archivo se mide de afuera: duración por stream y paquetes de video.
+  `limpiarRangos` saca. El rango pedido va al cuadro más cercano. El archivo se mide de afuera —duración por stream y
+  paquetes—, y «confirmado» es que ESTÁ: el primer export de una sesión puede traer «Media pending», y lo avisa.
 - **La escala de un clip que ya está en la secuencia se LEE** —con `motion` uno, con `leer_param` un
   rango—, no se calcula de las dimensiones del archivo. `escala` va de a 30 clips: la respuesta trae
   `siguiente`, que se pasa como `desdeIndice`. Sin tope, sobre material 4K pesado, tiró Premiere.

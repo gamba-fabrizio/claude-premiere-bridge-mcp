@@ -526,3 +526,16 @@ Selection Follows Playhead prendido en tres situaciones —playhead en vacío, s
 borra—: las tres vacías de verdad. No explica aquel crash, que sigue sin causa; sirve para que el próximo traiga
 el dato real.
 
+## `borrarSecuencia` → `armarSecuencia` pegados: el gatillo no se reprodujo, y la espera es cautela (2026-12-02)
+
+Armando ~20 secuencias seguidas por el transporte directo, Premiere se cayó a 0,7 s de un `borrarSecuencia` seguido
+de `armarSecuencia`; con 5 s entre los dos no volvió en cinco temas. El dump muestra heap corrupto detectado al
+resolver una promesa de UXP, y ese día hubo cuatro crashes más de la misma familia.
+
+**Medido en el proyecto de prueba**, por `enviar` y sin ninguna pausa entre los dos verbos: 20 vueltas borrando la
+secuencia ACTIVA y 20 más borrando una que no lo es. Ochenta borrados seguidos de un armado, ~500 transacciones,
+ningún crash. El gatillo no está separado de lo acumulado.
+
+**Lo que igual se hizo**: `borrarSecuencia` espera 3 s después de `deleteSequence` y antes de releer. No es un umbral
+medido, y el comentario lo dice: era la única escritura del panel que volvía sin NINGÚN espaciado, y por el transporte
+directo no hay otra pausa. Va en el panel para que valga por MCP y por `enviar` igual. No agrega transacciones.

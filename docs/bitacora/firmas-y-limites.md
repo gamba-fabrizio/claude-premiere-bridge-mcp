@@ -509,3 +509,29 @@ secuencia, los de sólo video ocupan la pista de video y nada en audio, y los de
 Una firma que da «Illegal Parameter type» no prueba que la capacidad no exista: antes de escribir «no se puede»,
 la documentación.
 
+## `transicion`: la cola del último clip, y el reintento (2026-12-02)
+
+**Por `segundos`, la cola del último clip no era un corte**: rebotaba, y por `indice` + `alInicio: false` andaba. Una
+línea la excluía de antes de que se midiera qué arma Premiere sin vecino —un fundido de UN lado, ENTERO, terminando
+en el corte—. Se sacó la exclusión y el error nombra la cola junto con los cortes. Medido de afuera: un fundido de
+1 s pedido en la cola, y el alfa del cuadro da entero un segundo y medio antes, la mitad a mitad de camino y cero al
+final. El arranque de la pista sigue afuera: un fundido desde 0 no se midió.
+
+**«The script object is no longer valid» sin agregar nada**, a veces, recién creada la secuencia. Si tira eso y el
+conteo de transiciones NO se movió, espera 3 s, relee el clip por sus bordes y reintenta UNA vez: con el conteo como
+condición no puede quedar doble. Cuenta las transacciones en las que entró y el resumen dice los Cmd+Z. No se pudo
+provocar a pedido: el camino lo cubre `test.js`.
+
+## El primer export de la sesión y el cartel de Media pending (2026-12-02)
+
+Tras reiniciar Premiere, el primer `exportar` en modo `ya` salió con el cartel amarillo de Media pending sobre un
+título ProRes 4444 —3 de 21 exports, siempre el primero—, con el archivo válido y el verbo diciendo «confirmado en
+disco». Con un `frame` sobre el título antes, el reexport salió limpio.
+
+**No se reprodujo**: con un ProRes 4444 de 8 s con alfa, dos reinicios y export a los 4 s de abrir, los dos limpios.
+Y el `frame` previo no está probado como cura: el reexport limpio ya no era el primero de la sesión. Por eso NO hay
+calentamiento automático: sería una cura sin medir. El verbo AVISA: el primer export de la sesión sin ningún `frame`
+antes lo dice (`primerExportSinFrame`), y aclara que confirmar el archivo no es confirmar la imagen.
+
+El primer fixture de la prueba salió transparente entero —`drawbox` sin `replace=1` no escribe el alfa—, y un export
+sin título se pudo leer como el bug en otra forma: se midió el alfa del archivo antes de concluir.
