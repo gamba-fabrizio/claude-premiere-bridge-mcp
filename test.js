@@ -819,7 +819,8 @@ if (!cuerpoEditar) {
 {
   const fuentes = ["async function editar(", "async function ubicarClip(", "async function buscarVinculados(", "async function sociosDe(",
     "async function rompeElOrden(", "async function tiemposDe(", "async function ticksDe(", "async function velocidadDe(",
-    "function aNumero(", "function ticksAlCuadro(", "function enCuadros("].map((f) => cuerpoDeFuncion(srcComandos, f));
+    "function aNumero(", "function ticksAlCuadro(", "function enCuadros(",
+    "async function contarTransicionesPorPista(", "function cambiosDeTransiciones("].map((f) => cuerpoDeFuncion(srcComandos, f));
   const casos = (() => {
     if (fuentes.some((f) => !f)) return { error: "falta una de: editar, ubicarClip, buscarVinculados, sociosDe, rompeElOrden, tiemposDe, ticksDe, velocidadDe, aNumero, ticksAlCuadro, enCuadros" };
     const guion = `
@@ -8025,6 +8026,86 @@ titulo("`exportar` avisa el primer export de la sesión sin un `frame` antes, y 
     mal("`exportar` pide un `frame` por su cuenta", "el calentamiento no está medido: no se reprodujo el cartel ni se probó que un cuadro lo cure");
   } else {
     ok("`exportar` avisa el primer export sin `frame`, `frame` lo cuenta, y no hay calentamiento sin medir");
+  }
+}
+
+/*
+ * EL HANDLE NO RESTA EL TIMECODE DEL MEDIO, Y `editar` CUENTA LAS TRANSICIONES (2026-12-08, un reporte de uso del
+ * 2/12). `getInPoint` y `getOutPoint` van desde 0 en el medio y `getStart` es su timecode de arranque: restarlo daba
+ * un handle de −801 s en el clip que entra —aviso falso— y sumaba 809 s en el que sale —ningún aviso, nunca—. Sólo se
+ * había medido con un medio que arranca en 0. `handleDe` se EJECUTA con un medio de mentira que arranca en 809,36 s.
+ * Y `editar` cuenta las transiciones de cada pista antes y después: recortar una salida se llevaba el fundido callado.
+ */
+titulo("El handle de `transicion` no depende del timecode del medio, y `editar` dice las transiciones que se llevó");
+{
+  const sinC = (t) => (t || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  const tr = sinC(cuerpoDeFuncion(srcComandos, "async function transicion("));
+  const ed = sinC(cuerpoDeFuncion(srcComandos, "async function editar("));
+  const iH = tr.indexOf("const handleDe = async (c) => {"), fH = tr.indexOf("\n  };", iH);
+  let r = null, err = null;
+  if (iH !== -1 && fH !== -1) {
+    const guion = `
+      const aSegundos = (t) => t.seconds, velocidadDe = async () => 1;
+      const ppro = { ClipProjectItem: { cast: (x) => x } };
+      ${tr.slice(iH, fH + 5)}
+      const clip = (inP, outP, ini, dur) => ({ getInPoint: async () => ({ seconds: inP }), getOutPoint: async () => ({ seconds: outP }),
+        getProjectItem: async () => ({ getMedia: async () => ({ getDuration: async () => ({ seconds: dur }), getStart: async () => ({ seconds: ini }) }) }) });
+      (async () => console.log(JSON.stringify({ conTC: await handleDe(clip(8, 11, 809.36, 39.36)), sinTC: await handleDe(clip(8, 11, 0, 39.36)) })))()
+        .catch((e) => console.log(JSON.stringify({ error: String(e && e.message || e) })));`;
+    const c = require("child_process").spawnSync(process.execPath, ["-e", guion], { encoding: "utf8" });
+    try { r = JSON.parse(String(c.stdout).trim().split("\n").pop()); } catch (e) { err = String(c.stderr || c.stdout).slice(0, 300); }
+  } else err = "no se encontró `handleDe` dentro de `transicion`";
+  const cerca = (a, b) => typeof a === "number" && Math.abs(a - b) < 1e-6;
+  const iAnt = ed.indexOf("const trAntes = await contarTransicionesPorPista(sequence);"), iTx = ed.indexOf("transaccion(project, (a) => {", iAnt),
+        iDes = ed.indexOf("cambiosDeTransiciones(trAntes, await contarTransicionesPorPista(sequence))");
+  let cambios = null;
+  try { cambios = new Function(cuerpoDeFuncion(srcComandos, "function cambiosDeTransiciones(") + "; return cambiosDeTransiciones({V1:1,V2:0,A1:null,A2:2},{V1:0,V2:0,A1:3,A2:2});")(); } catch (e) { cambios = String(e); }
+  if (err || !r || r.error) {
+    mal("no se pudo ejecutar `handleDe`", err || (r && r.error));
+  } else if (!cerca(r.conTC.antes, 8) || !cerca(r.conTC.despues, 28.36) || !cerca(r.sinTC.antes, r.conTC.antes) || !cerca(r.sinTC.despues, r.conTC.despues) || !cerca(r.conTC.medioEmpieza, 809.36)) {
+    mal("el handle de `transicion` cambia con el timecode de arranque del medio",
+      "un medio de cámara que arranca en 809 s daba −801 s del lado que entra y sumaba 809 s del que sale, que no avisaba nunca: " + JSON.stringify(r));
+  } else if (iAnt === -1 || !(iTx > iAnt) || !(iDes > iTx) || !/SE LLEVÓ TRANSICIONES/.test(ed) ||
+             !/const trPerdidas = trCambios\.filter\(\(x\) => x\.despues < x\.antes\);/.test(ed) || !/trPerdidas\.length\s*\?\s*` · OJO: SE LLEVÓ/.test(ed)) {
+    mal("`editar` no cuenta las transiciones antes y después de su transacción, o no dice las que se llevó", "recortar la salida de un clip saca el fundido de ese corte, callado");
+  } else if (JSON.stringify(cambios) !== JSON.stringify([{ pista: "V1", antes: 1, despues: 0 }])) {
+    mal("`cambiosDeTransiciones` cuenta una pista que no cambió o una que no se pudo leer", JSON.stringify(cambios));
+  } else {
+    ok("el handle da lo mismo con y sin timecode de arranque (8 s antes, 28,36 después), y `editar` nombra las transiciones que se llevó");
+  }
+}
+
+/*
+ * EL FUNDIDO NO PIERDE UN CUADRO POR LA ALINEACIÓN (2026-12-08, un reporte de uso del 2/12). Premiere trunca cada
+ * lado por separado: 4,6 s con 0,487 quedaban de 56 + 58 cuadros. Llevar la alineación a k/N no alcanza —medido,
+ * cuatro de cuatro perdieron el cuadro igual—; pedir N + 1 cuadros y apuntar a (k + 0,5) / (N + 1) sí. Acá se
+ * comprueba la cuenta contra el modelo medido (truncar cada lado) para todo N y k, y que el verbo la use sólo con
+ * clip de los dos lados: con hueco Premiere pone el fundido entero, y un cuadro de más sería un cuadro de más.
+ */
+titulo("`transicion` reparte el fundido en cuadros enteros de cada lado, y sólo cuando hay vecino");
+{
+  const tr = (cuerpoDeFuncion(srcComandos, "async function transicion(") || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  let malos = 0, crudos = 0;
+  for (let N = 2; N <= 400; N++) for (let k = 1; k <= N - 1; k++) {
+    const f = (k + 0.5) / (N + 1);
+    if (Math.trunc(f * (N + 1)) !== k || Math.trunc((1 - f) * (N + 1)) !== N - k) malos++;
+    if (Math.trunc((k / N) * N) + Math.trunc((1 - k / N) * N) !== N) crudos++;
+  }
+  const iV = tr.indexOf("if (vecino && tb > 0"), iF = tr.indexOf("fracApi = (k + 0.5) / (N + 1);");
+  if (malos) {
+    mal("la cuenta del reparto no da k y N − k al truncar cada lado", malos + " combinaciones de N y k fallan");
+  } else if (!crudos) {
+    mal("el test del reparto ya no distingue nada", "con k/N crudo, truncar cada lado tendría que perder cuadros en algún caso: es lo que se midió");
+  } else if (iV === -1 || !(iF > iV) || !/durApi = ppro\.TickTime\.createWithTicks\(String\(\(N \+ 1\) \* tb\)\);/.test(tr) ||
+             !/frac > 0\.001 && frac < 0\.999/.test(tr.slice(iV, iF))) {
+    mal("`transicion` no pide un cuadro de más a medio cuadro, o lo hace sin vecino o en los extremos",
+      "con hueco del otro lado Premiere pone el fundido entero: ahí un cuadro de más queda de más");
+  } else if (!/o\.setDuration\(durApi\);/.test(tr) || !/o\.setTransitionAlignment\(fracApi\);/.test(tr) || /o\.setDuration\(dur\);|o\.setTransitionAlignment\(frac\);/.test(tr)) {
+    mal("`transicion` calcula el reparto y le pasa a Premiere la duración y la alineación crudas", "el fundido vuelve a perder un cuadro");
+  } else if (!/necesitaAntes = reparto \? reparto\.segundosAntes/.test(tr) || !/necesitaDespues = reparto \? reparto\.segundosDespues/.test(tr)) {
+    mal("el aviso de handle de `transicion` no usa los cuadros del reparto", "predecía 0,70 s donde quedaban 0,72 y 0,68");
+  } else {
+    ok("el reparto da k y N − k para todo N hasta 400 (con k/N crudo, " + crudos + " combinaciones pierden un cuadro), y sólo se usa con vecino");
   }
 }
 

@@ -43,6 +43,9 @@ Cuando la firma igual no se deduce, **enumerá los valores reales y probalos**. 
 cuál sirvió no es que la llamada no tire, sino **el efecto observable**.
 
 **Y no enumeres ni llames getters a lo bruto**: una sonda que lo hizo crasheó Premiere.
+- **El handle de `transicion` NO resta el timecode de arranque del medio**, y **Premiere TRUNCA cada lado del
+  fundido por separado**: se pide un cuadro de más a medio cuadro, sólo con clip de los dos lados (2026-12-08).
+  → «El handle y el timecode del medio», «Premiere trunca cada lado del fundido»
 
 ## Las que costaron caro
 
@@ -535,3 +538,48 @@ antes lo dice (`primerExportSinFrame`), y aclara que confirmar el archivo no es 
 
 El primer fixture de la prueba salió transparente entero —`drawbox` sin `replace=1` no escribe el alfa—, y un export
 sin título se pudo leer como el bug en otra forma: se midió el alfa del archivo antes de concluir.
+
+## El handle y el timecode del medio (2026-12-08)
+
+`transicion` avisó «EL HANDLE NO DA, el clip que ENTRA tiene −655 s» sobre un fundido que entró entero, con material
+de cámara. La cuenta restaba `media.getStart()` a `getInPoint()`, y son dos relojes: el in-point va desde 0 en el
+medio, y `getStart` es el TIMECODE de arranque del archivo. Con un medio que arranca en 0 —el único con el que se
+había medido— las dos cuentas coinciden.
+
+Fallaba en las dos direcciones, y la callada era la peor: el clip que ENTRA daba un handle negativo y avisaba siempre;
+el que SALE sumaba el timecode y no avisaba NUNCA. Reproducido con un video común al que se le puso
+`-timecode 00:13:29:09` con ffmpeg: entrada 2 s, arranque 809,36 s, y −801 s de «handle» con 8 s de sobra. Ahora el
+timecode se informa y no entra en ninguna cuenta. Medido contra el `.prproj`: con sobra no avisa, y con 0,2 s de un
+lado avisa de ese lado, de los dos. `test.js` ejecuta la cuenta con un medio de mentira que arranca en 809 s.
+
+## Premiere trunca cada lado del fundido (2026-12-08)
+
+4,60 s con alineación 0,487 quedaban de 4,58 s. Medido en el `.prproj`, a 25 fps, con la fracción cruda:
+
+```
+1 s    0,5      12 + 13   25 cuadros    el único que queda entero
+1 s    0,508    12 + 12   24
+4,6 s  0,487    56 + 58   114 y no 115
+1 s    0,3       7 + 17   24
+```
+
+Premiere trunca al cuadro lo de antes del corte y lo de después por separado. Llevar la alineación a `k/N` NO lo
+arregla —7/25, 13/25, 56/115 y 24/49 volvieron a perder el cuadro—: su cuenta no cae en el entero. Lo que sí: pedir
+UN CUADRO DE MÁS y apuntar al MEDIO cuadro, `(k + 0,5) / (N + 1)`, que deja `k` antes y `N − k` después con medio
+cuadro de margen. Medido con el verbo: 13 + 12, 56 + 59, 7 + 18 y 12 + 13.
+
+Sólo con clip de los dos lados: con hueco Premiere ignora la alineación y pone el fundido entero, y ahí el cuadro de
+más quedaría de más. El resumen dice el reparto. Está medido en 26.5 y a 25 fps: si una versión deja de truncar, un
+fundido con vecino sale un cuadro más largo, y es lo primero a medir de nuevo al cambiar de versión.
+
+## `editar` se llevaba un fundido sin decirlo (2026-12-08)
+
+Recortar la salida del clip que sale se lleva la transición de ese corte, y `editar` no la nombraba. Ahora cuenta
+las transiciones de cada pista antes y después de su transacción y lo dice. Medido con un fundido de 1 s: recortar
+el borde que TOCA el fundido lo saca aunque sea un cuadro; el otro borde, alejar el clip vecino y apagar no cambian
+la cuenta. Si el Cmd+Z del recorte lo repone no se midió.
+
+Y del banco de pruebas: un cartel de Link Media traba el cierre de Premiere, y el panel sigue contestando con el
+cartel puesto. Salió por medios de otro trabajo importados al proyecto de prueba, que después se archivó. Se saca
+con Offline All y guardando.
+

@@ -139,8 +139,8 @@ en `CLAUDE.md`.
   y el resumen dice cuántos Cmd+Z: como todo verbo que escribe en varias, cuenta las que corrieron.
 - **`subclip` de un medio SIN AUDIO o SIN VIDEO va con `tomar`** (`video` o `audio`): sin pasarlo entra igual,
   pero prueba antes con los dos streams y cada intento es un Cmd+Z más —el resumen los cuenta—. `tomo` dice qué llevó.
-- **`transicion` es solo video** —el crossfade de audio va a mano— y no se relee: el conteo prueba que apareció. Con
-  HUECO del otro lado —también la cola del último clip— ignora la alineación; sin handle, queda lo posible de cada lado.
+- **`transicion` es solo video** y no se relee: el conteo prueba que apareció, y dice el reparto en cuadros. Con HUECO del
+  otro lado —o en la cola del último clip— ignora la alineación. **`editar` sobre el borde que toca un fundido lo SACA**.
 - **Con dos efectos del mismo nombre** —dos Lumetri—, pasá `indiceEfecto`: 0 el primero, y `efectos` los
   marca #0, #1. Sin él, las escrituras rebotan y las lecturas leen el primero y lo avisan.
 - **`copiarEfecto` NO copia: COMPARTE la instancia.** Tocar el destino cambia el origen, en otra
@@ -167,9 +167,9 @@ en `CLAUDE.md`.
 - **El nivel de un audio (`Volume > Level`) es CRUDO**: 0 dB es 0,1778 y 1 es +15 dB, medido exportando.
   Se pide con `db` en `fijar` y `keyframe`, y `leer_param` y `param` lo devuelven en `db`: un −6 pasado
   como `valor` dejaba el clip MUDO, y ahora rebota. El fader de la PISTA no lo toca el bridge.
-- **Los proxies no tienen `detachProxy`**: no adjuntes uno que viva en una carpeta temporal. Ni
-  importes nada del scratchpad (`/private/tmp`): el arranque de la máquina lo vacía, y el proyecto
-  saca Link Media en cada apertura, que traba el Cmd+Q del reinicio siguiente.
+- **Los proxies no tienen `detachProxy`**: no adjuntes uno que viva en una carpeta temporal. Ni importes nada del
+  scratchpad (`/private/tmp`), ni al proyecto de prueba un medio de OTRO trabajo: cuando el archivo se va, el proyecto
+  saca Link Media en cada apertura, que traba el Cmd+Q del reinicio. Se saca con Offline All y guardando.
 - **Las rutas que devuelve la API vienen en NFD**: pasalas tal cual, nunca retipeadas.
 - **`cerrar_proyecto` guarda antes de cerrar y no descarta nunca.** No cierra el último abierto ni
   uno cuyo `.prproj` ya no está en disco —guardarlo abriría un cartel que el panel no ve—: esos los

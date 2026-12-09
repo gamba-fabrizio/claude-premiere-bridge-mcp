@@ -5917,6 +5917,35 @@ async function rompeElOrden(sequence, movidos, deltaTicks) {
   return rotos;
 }
 
+/*
+ * CUÁNTAS TRANSICIONES HAY EN CADA PISTA (2026-12-08, un reporte de uso del 2/12). Recortar la salida de un clip se
+ * llevó el fundido de ese corte y `editar` no lo nombró: quien no releía el `.prproj` perdía un fundido sin enterarse.
+ * Las transiciones no se pueden releer por API —dónde están, cuánto duran—, pero CONTARLAS sí, por pista. Una lectura
+ * por pista, ninguna transacción. Una pista que no se deja leer queda en null y no entra en la comparación.
+ */
+async function contarTransicionesPorPista(sequence) {
+  const out = {};
+  for (const [letra, cuantas, pistaDe] of [["V", await sequence.getVideoTrackCount(), (t) => sequence.getVideoTrack(t)],
+                                           ["A", await sequence.getAudioTrackCount(), (t) => sequence.getAudioTrack(t)]]) {
+    for (let t = 0; t < cuantas; t++) {
+      let n = null;
+      try { const tr = await pistaDe(t); const its = tr ? await tr.getTrackItems(ppro.Constants.TrackItemType.TRANSITION, false) : null; n = its ? its.length : null; }
+      catch (e) { n = null; }
+      out[letra + (t + 1)] = n;
+    }
+  }
+  return out;
+}
+/* Qué pistas cambiaron de cuenta, como texto: «V1 1 → 0». Vacío si ninguna. */
+function cambiosDeTransiciones(antes, despues) {
+  const out = [];
+  for (const k of Object.keys(antes)) {
+    if (antes[k] === null || despues[k] === null || despues[k] === undefined || antes[k] === despues[k]) continue;
+    out.push({ pista: k, antes: antes[k], despues: despues[k] });
+  }
+  return out;
+}
+
 async function editar(params) {
   const { project, sequence } = await getProyectoYSecuencia();
   const encontrado = await ubicarClip(sequence, params);
@@ -6129,6 +6158,7 @@ async function editar(params) {
   const apagadoDe = async () => { try { return await clip.isDisabled(); } catch (e) { return null; } };
   const apagadoAntes = pideApagado ? await apagadoDe() : null;
 
+  const trAntes = await contarTransicionesPorPista(sequence);
   let excepcion = null;
   try {
     project.lockedAccess(() => {
@@ -6139,6 +6169,8 @@ async function editar(params) {
   } catch (e) {
     excepcion = e && e.message ? e.message : String(e);
   }
+  const trCambios = cambiosDeTransiciones(trAntes, await contarTransicionesPorPista(sequence));
+  const trPerdidas = trCambios.filter((x) => x.despues < x.antes);
 
   // La prueba: releer. Una transacción puede "salir bien" sin mover nada. Y en FUENTE, como se pidió.
   const despues = enFuente(await tiemposDe(clip));
@@ -6196,8 +6228,14 @@ async function editar(params) {
       (desalineados.length
         ? ` · OJO: ${desalineados.length} quedaron DESALINEADOS (${desalineados.join(", ")})`
         : "") +
+      (trPerdidas.length
+        ? ` · OJO: SE LLEVÓ TRANSICIONES: ${trPerdidas.map((x) => `${x.pista} ${x.antes} → ${x.despues}`).join(", ")}. ` +
+          "Recortar el borde que toca un fundido lo saca, aunque sea un cuadro (medido); se vuelve a poner con `transicion`"
+        : "") +
+      (trCambios.length > trPerdidas.length ? ` · transiciones: ${trCambios.filter((x) => x.despues > x.antes).map((x) => `${x.pista} ${x.antes} → ${x.despues}`).join(", ")}` : "") +
       (excepcion ? ` · excepción: ${excepcion}` : "") +
       (cambio ? " · un Cmd+Z lo deshace" : " · NO CAMBIÓ NADA"),
+    transiciones: trCambios,
     clip: encontrado.nombre,
     pista: encontrado.pista,
     pedido: pedido,
@@ -14654,8 +14692,13 @@ async function transicion(params) {
       const media = await ci.getMedia();
       const dur = (await media.getDuration()).seconds;
       const ini = (await media.getStart()).seconds;
+      /* EL ARRANQUE DEL MEDIO NO SE RESTA (2026-12-08, un reporte de uso del 2/12). `getInPoint` y `getOutPoint` van
+         desde 0 en el medio, y `getStart` es su TIMECODE de arranque: son relojes distintos. Con un medio que arranca
+         en 809 s el clip que ENTRA daba un handle de −801 s y el aviso salía falso con 8 s de sobra; y el que SALE
+         sumaba esos 809 s y no avisaba NUNCA, que es peor. Con un medio que arranca en 0 —el único que se había
+         medido— las dos cuentas daban lo mismo. `medioEmpieza` queda informado, y no entra en ninguna cuenta. */
       return { entrada: inP, salida: outP, medioDura: dur, medioEmpieza: ini,
-               antes: inP - ini, despues: (ini + dur) - outP };
+               antes: inP, despues: dur - outP };
     } catch (e) { return { error: String((e && e.message) || e).slice(0, 90) }; }
   };
   /* Una transicion es la COLA de un clip y la CABEZA del siguiente. Cual es cual sale de
@@ -14679,6 +14722,32 @@ async function transicion(params) {
     return x ? clips[x.i] : null;
   };
   const vecino = alInicio ? pegadoAlCorte("hasta") : pegadoAlCorte("desde");
+
+  /*
+   * PREMIERE TRUNCA CADA LADO POR SEPARADO, Y EL FUNDIDO PIERDE UN CUADRO (2026-12-08, un reporte de uso del 2/12).
+   * Medido en el `.prproj`, a 25 fps: 1 s con alineación 0,508 quedó de 12 + 12 cuadros, 4,6 s con 0,487 de 56 + 58
+   * —114 y no 115— y 1 s con 0,3 de 7 + 17. Sólo el 0,5 exacto queda entero (12 + 13). Llevar la alineación a `k/N`
+   * NO lo arregla: 7/25, 13/25, 56/115 y 24/49 volvieron a perder el cuadro, porque la cuenta de Premiere no cae en
+   * el entero. Lo que sí: pedir UN CUADRO DE MÁS y apuntar al MEDIO cuadro —(k + 0,5) / (N + 1)—, así el truncado
+   * de cada lado cae en k y en N − k con medio cuadro de margen de cada uno. Medido, cuatro de cuatro: 7 + 18,
+   * 13 + 12, 56 + 59 y 12 + 13. Sólo con clip de los DOS lados: con hueco Premiere ignora la alineación y pone el
+   * fundido entero, y ahí un cuadro de más sería un cuadro de más. En los extremos (0 y 1) no hay nada que repartir.
+   */
+  let durApi = dur, fracApi = frac, reparto = null;
+  {
+    let tb = null;
+    try { tb = Number(await sequence.getTimebase()); } catch (e) { tb = null; }
+    const kDur = Number(dur.ticks);
+    if (vecino && tb > 0 && isFinite(kDur) && frac > 0.001 && frac < 0.999) {
+      const N = Math.round(kDur / tb);
+      const k = Math.round(frac * N - 1e-9);   // el medio justo va para abajo, como el 0,5 de Premiere: 12 + 13
+      if (N >= 2 && k >= 1 && k <= N - 1 && Math.abs(N * tb - kDur) < 1) {
+        durApi = ppro.TickTime.createWithTicks(String((N + 1) * tb));
+        fracApi = (k + 0.5) / (N + 1);
+        reparto = { cuadros: N, antes: k, despues: N - k, segundosAntes: k * tb / TICKS_POR_SEGUNDO, segundosDespues: (N - k) * tb / TICKS_POR_SEGUNDO };
+      }
+    }
+  }
   const hSale  = alInicio ? (vecino ? await handleDe(vecino) : null) : await handleDe(clips[clipIdx]);
   const hEntra = alInicio ? await handleDe(clips[clipIdx]) : (vecino ? await handleDe(vecino) : null);
 
@@ -14691,8 +14760,9 @@ async function transicion(params) {
       (comoLoArma ? "" : `: la alineación pedida (${frac}) NO se aplica`) + " (medido en el .prproj)";
   } else {
     const ok = (h) => h && !h.error && Number.isFinite(h.antes) && Number.isFinite(h.despues);
-    const necesitaAntes = pedidaSeg * frac;          // del que ENTRA, antes de su in-point
-    const necesitaDespues = pedidaSeg * (1 - frac);  // del que SALE, despues de su out-point
+    // En CUADROS cuando hay reparto: es lo que Premiere va a pedir de cada lado, no la fracción cruda.
+    const necesitaAntes = reparto ? reparto.segundosAntes : pedidaSeg * frac;             // del que ENTRA, antes de su in-point
+    const necesitaDespues = reparto ? reparto.segundosDespues : pedidaSeg * (1 - frac);   // del que SALE, despues de su out-point
     const topes = [];
     if (ok(hEntra) && frac > 0.001) topes.push({ lado: "el clip que ENTRA", hay: hEntra.antes, necesita: necesitaAntes });
     if (ok(hSale) && frac < 0.999) topes.push({ lado: "el clip que SALE", hay: hSale.despues, necesita: necesitaDespues });
@@ -14767,9 +14837,9 @@ async function transicion(params) {
       project.lockedAccess(() => {
         const t = ppro.TransitionFactory.createVideoTransition(nombre);
         const o = new ppro.AddTransitionOptions();
-        o.setDuration(dur);
+        o.setDuration(durApi);
         o.setApplyToStart(alInicio);
-        o.setTransitionAlignment(frac);
+        o.setTransitionAlignment(fracApi);
         const accion = c.createAddVideoTransitionAction(t, o);
         entradas++;   // desde acá se entró en la transacción: es un Cmd+Z, agregue algo o no
         ok = transaccion(project, (a) => { a.addAction(accion); }, "agregar transicion");
@@ -14813,13 +14883,14 @@ async function transicion(params) {
       resumen: base + (entradas > 1 ? ` · se entró en ${entradas} transacciones: ${entradas} Cmd+Z` : ` · UN Cmd+Z la saca`) +
         ` · el AUDIO NO se toca: la API no tiene transiciones de audio, el crossfade va a mano` +
         (q.dicho && /NO SE CUANTIZ/.test(q.dicho) ? ` · ${q.dicho}` : ` · ${q.dicho}`) + avisoFrac +
+        (reparto ? ` · reparto: ${reparto.antes} cuadro(s) antes del corte y ${reparto.despues} después` : "") +
         /* El aviso del handle va ANTES del "no se puede releer", porque es la unica cosa que
            este verbo SI puede afirmar sobre la duracion real. */
         avisoHandle +
         ` · DONDE quedo no se puede releer por API (devuelve null): esto cuenta que aparecio una, no que este bien puesta`,
       puesta: true, pista: pista, corte: corteEn, clip: clipIdx, alInicio: alInicio,
       alineacion: frac, duracion: aSegundos(dur), antes: antes, despues: despues, transaccion: ok,
-      reintento: reintento, transacciones: entradas,
+      reintento: reintento, transacciones: entradas, reparto: reparto,
       handleSale: hSale, handleEntra: hEntra,
     };
   }
