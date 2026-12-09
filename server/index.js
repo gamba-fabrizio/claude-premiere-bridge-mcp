@@ -18,7 +18,7 @@ const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio
 const { z } = require("zod");
 const { enviar } = require("./bridge.js");
 const { instrucciones } = require("./instrucciones.js");
-const { sinUsoDe } = require("./sin_uso.js");
+const { sinUsoDe, sacarMediosDe } = require("./sin_uso.js");
 
 /*
  * SOLO LAS CLAVES DECLARADAS, Y LAS DEMAS REBOTAN.
@@ -815,6 +815,45 @@ server.registerTool(
     try {
       const pedir = async (params) => await enviar("usoDeMedios", { ...params, proyecto, secuencia }, 120000);
       const r = await sinUsoDe(pedir);
+      return texto(r.resumen, r);
+    } catch (e) {
+      return fallo(e);
+    }
+  }
+);
+
+server.registerTool(
+  "premiere_sacar_medios",
+  {
+    title: "Sacar del proyecto medios que no usa ninguna secuencia",
+    description:
+      "DESTRUCTIVO: saca del panel de proyecto los medios nombrados. Los ARCHIVOS no se tocan. Antes lee el uso de " +
+      "TODAS las secuencias, como premiere_sin_uso, y rebota ENTERA, sin sacar ninguno, si un medio está en uso " +
+      "—aunque sea una de varias copias con ese nombre—, si un nombre no existe, si la lectura quedó dudosa, o si el " +
+      "proyecto tiene clips fusionados. Los nombres son EXACTOS, con la extensión: un parcial no vale. Sacalos de " +
+      "la lista de premiere_sin_uso.\n\n" +
+      "No saca secuencias (premiere_borrar_secuencia) ni bins (premiere_bins con borrar). No operes con el editor " +
+      "trabajando en Premiere: lo que haga a mano entre la lectura y el borrado no se ve. Guardá antes. El resumen " +
+      "dice cuántos Cmd+Z lo deshacen.\n\n" +
+      "No necesita secuencia activa.",
+    inputSchema: soloEstas({
+      medios: z.array(z.string().min(1)).min(1).max(200).describe("Nombres EXACTOS de los medios a sacar, con mayúsculas y extensión, como los da premiere_sin_uso."),
+      secuencia: z.string().optional().describe("Guarda: si la secuencia activa no es ésta, no se ejecuta nada."),
+      proyecto: z
+        .string()
+        .optional()
+        .describe(
+          "GUARDA: nombre (o parte) del proyecto sobre el que se quiere operar. Si el que tiene "
+          + "foco en Premiere es otro, la llamada REBOTA sin ejecutar nada. Va en TODAS las "
+          + "herramientas a proposito: una guarda que hay que acordarse de tener no esta cuando hace falta."
+        )
+    })
+  },
+  async ({ medios, proyecto, secuencia }) => {
+    try {
+      const pedirUso = async (params) => await enviar("usoDeMedios", { ...params, proyecto, secuencia }, 120000);
+      const pedirSacar = async (params) => await enviar("sacarMedios", { ...params, proyecto, secuencia }, 300000);
+      const r = await sacarMediosDe(pedirUso, pedirSacar, medios);
       return texto(r.resumen, r);
     } catch (e) {
       return fallo(e);

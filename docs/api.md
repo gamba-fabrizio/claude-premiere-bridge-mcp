@@ -503,6 +503,8 @@ el bridge: cada una es una medición contra Premiere, no una deducción del nomb
   opcional que por defecto pide los dos. Con un medio sin audio o sin video, sin él committea y no crea nada.
   La forma de ExtendScript, con seis sueltos, contesta «Illegal Parameter type» (medido el 2026-11-19).
 - `Constants.ProjectItemColorLabel` no tiene el índice 2: son 15 colores en 16 lugares.
+- `FolderItem.createRemoveItemAction(item)` saca del proyecto un bin o un medio. **Con un medio EN USO no rebota:
+  lo saca y borra sus clips del timeline**, sin avisar; un Cmd+Z repone las dos cosas (medido el 2026-12-08).
 - `canChangeMediaPath()` + `changeMediaFilePath(ruta)` relinkean, sin pasar por
   `executeTransaction`: no hay Cmd+Z.
 - `findItemsMatchingMediaPath(ruta)` es de instancia y contesta sobre su receptor, no busca en el

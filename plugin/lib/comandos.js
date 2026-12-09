@@ -1258,7 +1258,7 @@ async function quitarEfecto(params) {
 
 /* UNA lista, para los dos mensajes que la dicen: estaban escritas a mano, una con seis verbos y la de `estado` con
    ocho (2026-10-24). */
-const VERBOS_SIN_SECUENCIA = "secuencias, medios, usoDeMedios, guardar, importar, api, armarSecuencia, abrirProyecto, crearProyecto, " +
+const VERBOS_SIN_SECUENCIA = "secuencias, medios, usoDeMedios, sacarMedios, guardar, importar, api, armarSecuencia, abrirProyecto, crearProyecto, " +
   "y transcripcion con `medio`";
 
 async function getProyectoYSecuencia() {
@@ -12488,7 +12488,7 @@ async function usoDeMedios(params) {
     return {
       resumen: `${hojas.length} hoja(s) en el panel · ${hojas.filter((h) => h.esSecuencia).length} son secuencias` +
         (sinId ? ` · OJO: ${sinId} sin id legible` : "") + (saltados ? ` · OJO: ${saltados} item(s) no se pudieron leer` : ""),
-      hojas: hojas, sinId: sinId, saltados: saltados
+      hojas: hojas, sinId: sinId, saltados: saltados, tx: SESION.transacciones
     };
   }
 
@@ -12524,7 +12524,7 @@ async function usoDeMedios(params) {
     const c = await clipsDeSecuencia(sq, enUso1, idDe);
     return {
       resumen: `"${String(hallado.name)}", leída desde su ítem del panel: ${c.clips} clip(s), ${Object.keys(enUso1).length} medio(s) distintos` + (c.sinLeer ? ` · OJO: ${c.sinLeer} clip(s) sin medio legible` : ""),
-      recorrida: true, nombre: String(hallado.name), enUso: enUso1, clips: c.clips, sinLeer: c.sinLeer
+      recorrida: true, nombre: String(hallado.name), enUso: enUso1, clips: c.clips, sinLeer: c.sinLeer, tx: SESION.transacciones
     };
   }
 
@@ -12547,7 +12547,98 @@ async function usoDeMedios(params) {
   return {
     resumen: `secuencias ${desde} a ${i - 1} de ${seqs.length} · ${clips} clip(s) leídos · ${Object.keys(enUso).length} medio(s) distintos en uso` +
       (sinLeer ? ` · OJO: ${sinLeer} clip(s) sin medio legible` : "") + (i < seqs.length ? ` · FALTAN desde la ${i}` : " · terminado"),
-    enUso: enUso, secuencias: vistas, clips: clips, sinLeer: sinLeer, total: seqs.length, siguiente: i < seqs.length ? i : null
+    enUso: enUso, secuencias: vistas, clips: clips, sinLeer: sinLeer, total: seqs.length, siguiente: i < seqs.length ? i : null,
+    tx: SESION.transacciones
+  };
+}
+
+/**
+ * SACAR MEDIOS DEL PROYECTO, por id (2026-12-08; pedido en un reporte de uso del 10/11: «limpiá los medios que no
+ * estén en uso» eran siete pasos a mano). Es lo más destructivo del panel, así que hace UNA cosa: saca del panel los
+ * ítems cuyos ids se le pasan, de a `TOPE_LOTE` por transacción, y relee el árbol. No decide nada.
+ *
+ * QUIÉN DECIDE QUÉ ESTÁ EN USO es el que llama —`sacarMediosDe`, en `server/sin_uso.js`, que es lo que usa
+ * `premiere_sacar_medios`—, con la misma lectura por tandas de `premiere_sin_uso`. Este verbo no puede repetir esa
+ * lectura sin barrer el proyecto en una llamada. Lo que sí exige es el SELLO: `tx`, las transacciones de la sesión
+ * que devolvió `usoDeMedios` al leer. Si desde entonces el bridge escribió algo, la lectura ya no vale y no se saca
+ * nada. No ve lo que el editor haya hecho a mano en esos segundos: por eso no se opera con el editor trabajando.
+ *
+ * Por ID y no por nombre: los nombres no son únicos, y de dos homónimos puede estar en uso uno solo. Una secuencia
+ * no sale por acá —es `borrarSecuencia`— y un bin tampoco —`bins` con `borrar`—.
+ */
+async function sacarMedios(params) {
+  const project = await getProyecto();
+  const ids = Array.isArray(params.ids) ? params.ids.map(String) : null;
+  if (!ids || !ids.length) throw new Error("Falta `ids`: la lista de ids de los ítems a sacar, como los da `usoDeMedios`. NO se sacó nada.");
+  if (new Set(ids).size !== ids.length) throw new Error("Hay ids repetidos en `ids`. NO se sacó nada.");
+  if (typeof params.tx !== "number") {
+    throw new Error("Falta `tx`: el sello que devuelve `usoDeMedios` al leer el uso. Sin él no se sabe contra qué lectura se saca. NO se sacó nada.");
+  }
+  if (params.tx !== SESION.transacciones) {
+    throw new Error(`La lectura de uso es vieja: se hizo con la sesión en ${params.tx} transacciones y va por ${SESION.transacciones}. ` +
+      "Algo se escribió en el medio y un medio pudo haber entrado en uso. Volvé a leer y pedilo de nuevo. NO se sacó nada.");
+  }
+  const idDe = async (pi) => { try { const v = await pi.getId(); return v === undefined || v === null ? null : String(v); } catch (e) { return null; } };
+  const leerArbol = async () => {
+    const porId = new Map();
+    const recorrer = async (item, prof) => {
+      if (prof > 8) return;
+      const hijos = await hijosDe(item);
+      if (!hijos) return;
+      for (let i = 0; i < hijos.length; i++) {
+        if (!hijos[i]) continue;
+        const sub = await hijosDe(hijos[i]);
+        const id = await idDe(hijos[i]);
+        if (id !== null) porId.set(id, { item: hijos[i], padre: item, nombre: nombreDeItem(hijos[i]), esBin: sub !== null });
+        if (sub !== null) await recorrer(hijos[i], prof + 1);
+      }
+    };
+    await recorrer(await project.getRootItem(), 0);
+    return porId;
+  };
+  const antes = await leerArbol();
+  const faltan = ids.filter((id) => !antes.has(id));
+  if (faltan.length) throw new Error(`${faltan.length} de los ids pedidos no están en el panel: ${faltan.slice(0, 5).join(", ")}. NO se sacó nada.`);
+  const objetivos = ids.map((id) => Object.assign({ id: id }, antes.get(id)));
+  const bins = objetivos.filter((o) => o.esBin);
+  if (bins.length) throw new Error(`No se sacan bins por acá (${bins.map((o) => o.nombre).join(", ")}): es \`bins\` con \`borrar\`. NO se sacó nada.`);
+  for (const o of objetivos) {
+    let esSecuencia = null;
+    try { const ci = ppro.ClipProjectItem.cast(o.item); esSecuencia = ci ? !!(await ci.isSequence()) : null; } catch (e) { esSecuencia = null; }
+    if (esSecuencia !== false) {
+      throw new Error(`"${o.nombre}" ${esSecuencia ? "es una secuencia: se borra con `borrarSecuencia`" : "no se pudo comprobar que NO sea una secuencia"}. NO se sacó nada.`);
+    }
+    o.carpeta = ppro.FolderItem.cast(o.padre);
+    if (!o.carpeta) throw new Error(`No se pudo llegar al bin que contiene "${o.nombre}". NO se sacó nada.`);
+  }
+
+  let transacciones = 0;
+  const errores = [];
+  for (let i = 0; i < objetivos.length; i += TOPE_LOTE) {
+    if (i) await esperarEntreTx();
+    const lote = objetivos.slice(i, i + TOPE_LOTE);
+    try {
+      project.lockedAccess(() => {
+        transaccion(project, (a) => { for (const o of lote) a.addAction(o.carpeta.createRemoveItemAction(o.item)); }, `sacar ${lote.length} medio(s) del proyecto`);
+      });
+      transacciones++;
+    } catch (e) { transacciones++; errores.push(String(e && e.message ? e.message : e).slice(0, 140)); break; }
+  }
+  await esperarEntreTx();
+  // La prueba es releer el árbol, por id.
+  const despues = await leerArbol();
+  const sacados = objetivos.filter((o) => !despues.has(o.id)).map((o) => o.nombre);
+  const quedaron = objetivos.filter((o) => despues.has(o.id)).map((o) => o.nombre);
+  return {
+    resumen:
+      `${sacados.length} de ${objetivos.length} medio(s) sacados del proyecto` +
+      (sacados.length ? `: ${sacados.slice(0, 20).map((n) => `"${n}"`).join(", ")}` + (sacados.length > 20 ? ` y ${sacados.length - 20} más` : "") : "") +
+      (quedaron.length ? ` · NO SALIERON: ${quedaron.slice(0, 10).map((n) => `"${n}"`).join(", ")}` : "") +
+      (errores.length ? ` · error: ${errores.join(" | ")}` : "") +
+      ` · el panel pasó de ${antes.size} a ${despues.size} ítem(s) · ${transacciones} transacción(es): ${transacciones} Cmd+Z` +
+      " · los ARCHIVOS no se tocan: sólo salen del proyecto",
+    sacados: sacados, quedaron: quedaron, errores: errores, transacciones: transacciones,
+    itemsAntes: antes.size, itemsDespues: despues.size
   };
 }
 
@@ -15272,7 +15363,7 @@ async function cerrarProyecto(params) {
 
 
 
-const VERBOS = { limpiarRangos, transicion, relink, clonar, proyectosAbiertos, cerrarProyecto, sondaTranscribir, colocarLote, abrirProyecto, crearProyecto, copiarEfecto, quitarEfecto, borrarKeyframe, moverKeyframe, curvaKeyframe, leerParam, sondaParam, radiografia, desactivar, estado, guardar, bins, exportar, cortesDeEscena, etiquetar, interpretar, inOutMedio, proxy, subclip, renombrarPista, renombrar, revisar, importar, importarTranscripcion, motion, keyframe, frame, playhead, clips, seleccionar, efectos, param, editar, catalogo, agregarEfecto, medios, insertar, secuencias, borrar, transcripcion, armarSecuencia, borrarSecuencia, vistazo, mirarMedio, analizar, marcadores, marcar, desmarcar, editarMarcador, cortar, sacarRangos, cerrarHuecos, resolucion, ajustarAlCuadro, escalaFija, fijar, unirAudio, aplicarEscalas, aplicarMotion, aplicarZooms, leerEscalas, aplicarAnim, unirVideo, duplicarSecuencia, renombrarSecuencia, usoDeMedios, api };
+const VERBOS = { limpiarRangos, transicion, relink, clonar, proyectosAbiertos, cerrarProyecto, sondaTranscribir, colocarLote, abrirProyecto, crearProyecto, copiarEfecto, quitarEfecto, borrarKeyframe, moverKeyframe, curvaKeyframe, leerParam, sondaParam, radiografia, desactivar, estado, guardar, bins, exportar, cortesDeEscena, etiquetar, interpretar, inOutMedio, proxy, subclip, renombrarPista, renombrar, revisar, importar, importarTranscripcion, motion, keyframe, frame, playhead, clips, seleccionar, efectos, param, editar, catalogo, agregarEfecto, medios, insertar, secuencias, borrar, transcripcion, armarSecuencia, borrarSecuencia, vistazo, mirarMedio, analizar, marcadores, marcar, desmarcar, editarMarcador, cortar, sacarRangos, cerrarHuecos, resolucion, ajustarAlCuadro, escalaFija, fijar, unirAudio, aplicarEscalas, aplicarMotion, aplicarZooms, leerEscalas, aplicarAnim, unirVideo, duplicarSecuencia, renombrarSecuencia, usoDeMedios, sacarMedios, api };
 
 
 /*
@@ -15342,6 +15433,7 @@ const PARAMS_DE = {
   agregarEfecto: ["efecto", "indice", "nombre", "pista"],
   medios: ["buscar"],
   usoDeMedios: ["desdeSecuencia", "limite", "listar", "deItem"],
+  sacarMedios: ["ids", "tx"],
   insertar: ["medio", "pista", "pistaAudio", "segundos", "sinAudio"],
   secuencias: ["nombre"],
   borrar: ["dejarHueco", "indice", "nombre", "pista", "vinculados"],

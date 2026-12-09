@@ -3,7 +3,7 @@
 Un bridge que le da a Claude acceso de lectura y escritura a Premiere Pro: leer la
 secuencia, **mirar el frame** bajo el playhead, animar, editar y armar timeline,
 sobre el clip que se le nombra.
-**61 herramientas MCP sobre 77 verbos del panel.**
+**62 herramientas MCP sobre 78 verbos del panel.**
 
 > **Esto salió de un flujo de trabajo real, no de un ejercicio.** Se usó para armar
 > cortes de videoclips, cursos e institucionales, y casi todo lo que hay acá se pagó
@@ -135,6 +135,7 @@ ln -s "/RUTA/A/TU/COPIA/premiere-bridge/skills/premiere" ~/.claude/skills/premie
 | `premiere_editar` | Mueve, recorta o apaga un clip. Mover un clip por encima de otro rebota: quedaría fuera de orden y no se dibujaría |
 | `premiere_medios` | Qué hay en el panel de proyecto, bin por bin |
 | `premiere_sin_uso` | Lista los medios que no aparecen en ninguna secuencia, leyendo Premiere por tandas. Sólo lee; aparta lo que comparte archivo con algo en uso (la fuente de un subclip), recorre la fuente de un multicámara y no ve lo que es fuente de un clip fusionado |
+| `premiere_sacar_medios` | DESTRUCTIVO: saca del proyecto medios por nombre EXACTO, leyendo antes el uso de todas las secuencias; rebota entera si alguno está en uso o la lectura quedó dudosa. Los archivos no se tocan |
 | `premiere_insertar` | Pone un medio en una pista, en el segundo que se pida; con `sinAudio`, sólo su video |
 | `premiere_borrar` | Saca un clip y sus vinculados —todos los streams, también apuntado a un stream de audio—; con dos copias iguales en el mismo instante no toca nada y lo dice |
 | `premiere_cortar` | Parte un clip en dos, en un segundo dado. La cola es un clon: efectos, nombre y el mismo audio, pero sin vínculo en Premiere |

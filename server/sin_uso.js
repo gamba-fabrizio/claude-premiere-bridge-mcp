@@ -19,11 +19,15 @@
 async function sinUsoDe(pedir) {
   const lista = await pedir({ listar: true });
   const hojas = Array.isArray(lista.hojas) ? lista.hojas : [];
+  /* EL SELLO: las transacciones de la sesión al leer. Si cambia entre una tanda y otra, alguien escribió durante el
+     recorrido y lo leído mezcla dos estados; y es lo que `sacarMedios` exige para saber contra qué lectura saca. */
+  const sellos = [lista.tx];
   const enUso = {}, secuencias = [];
   let clips = 0, sinLeer = 0, desde = 0, vueltas = 0, total = null;
   while (desde !== null) {
     if (++vueltas > 500) throw new Error("`usoDeMedios` no termina de recorrer las secuencias: se cortó a las 500 tandas. No se concluyó nada.");
     const r = await pedir({ desdeSecuencia: desde, limite: 4 });
+    sellos.push(r.tx);
     for (const id of Object.keys(r.enUso || {})) enUso[id] = (enUso[id] || 0) + r.enUso[id];
     for (const s of r.secuencias || []) secuencias.push(s);
     clips += r.clips || 0; sinLeer += r.sinLeer || 0; total = r.total;
@@ -44,6 +48,7 @@ async function sinUsoDe(pedir) {
     let r = null;
     try { r = await pedir({ deItem: h.id }); } catch (e) { r = null; }
     if (!r || r.recorrida !== true) { sinRecorrer.push(h.nombre); continue; }
+    sellos.push(r.tx);
     for (const id of Object.keys(r.enUso || {})) enUso[id] = (enUso[id] || 0) + r.enUso[id];
     clips += r.clips || 0; sinLeer += r.sinLeer || 0;
     porItem.push(h.nombre);
@@ -73,9 +78,11 @@ async function sinUsoDe(pedir) {
     archivosEnUso.get(k).push(h.nombre);
   }
   const libres = medios.filter((h) => h.id !== null && h.id !== undefined && !enUso[h.id]);
-  const sinUso = libres.filter((h) => !archivosEnUso.has(clave(h.ruta))).map((h) => ({ nombre: h.nombre, bin: h.bin }));
+  const sinUso = libres.filter((h) => !archivosEnUso.has(clave(h.ruta))).map((h) => ({ nombre: h.nombre, bin: h.bin, id: h.id }));
   const comparteArchivo = libres.filter((h) => archivosEnUso.has(clave(h.ruta)))
-    .map((h) => ({ nombre: h.nombre, bin: h.bin, enUsoComo: archivosEnUso.get(clave(h.ruta)) }));
+    .map((h) => ({ nombre: h.nombre, bin: h.bin, id: h.id, enUsoComo: archivosEnUso.get(clave(h.ruta)) }));
+  const conSello = sellos.filter((t) => typeof t === "number");
+  const tx = conSello.length === sellos.length && conSello.every((t) => t === conSello[0]) ? conSello[0] : null;
   const sinRuta = medios.filter((h) => !h.ruta).length;   // un sintético tiene código, no le falta la ruta
   const anidadas = hojas.filter((h) => h.esSecuencia === true && enUso[h.id]).map((h) => h.nombre);
   const fuera = usados.length - reconocidos;
@@ -104,8 +111,54 @@ async function sinUsoDe(pedir) {
       "Es lo que hay en Premiere AHORA, guardado o no. Sólo lee: no saca nada.",
     sinUso: sinUso, comparteArchivo: comparteArchivo, sinRuta: sinRuta, total: medios.length, secuencias: secuencias.length, clips: clips, tandas: vueltas,
     sinLeer: sinLeer, sinId: sinId.map((h) => h.nombre), anidadas: anidadas, dudoso: dudoso,
-    leidasPorItem: porItem, sinRecorrer: sinRecorrer, fusionados: fusionados
+    leidasPorItem: porItem, sinRecorrer: sinRecorrer, fusionados: fusionados,
+    tx: tx, enUsoIds: Object.keys(enUso), medios: medios.map((h) => ({ id: h.id, nombre: h.nombre, bin: h.bin }))
   };
 }
 
-module.exports = { sinUsoDe };
+/*
+ * SACAR MEDIOS DEL PROYECTO (2026-12-08). Acá se DECIDE; el verbo del panel, `sacarMedios`, sólo saca ids. Un medio
+ * sale únicamente si la lectura de recién —la misma de `premiere_sin_uso`— dice que no está en ninguna secuencia, y
+ * la llamada rebota ENTERA, sin sacar ninguno, si:
+ *   - la lectura quedó dudosa (clips sin medio legible, ítems sin id, una secuencia que no se dejó recorrer);
+ *   - hay clips fusionados, cuyas fuentes figuran sin uso y no lo están: no se sabe leerlas;
+ *   - alguien escribió durante el recorrido (el sello cambió);
+ *   - un nombre no existe, o está EN USO —aunque sea una de varias copias con ese nombre—.
+ * Los nombres son EXACTOS, con mayúsculas y extensión: acá un parcial no vale nunca. Dos ítems con el mismo nombre
+ * salen los dos si ninguno está en uso. Lo que comparte archivo con algo en uso —la fuente de un subclip— sí sale:
+ * es el ítem del panel, no el archivo, y se avisa.
+ */
+async function sacarMediosDe(pedirUso, pedirSacar, nombres) {
+  const pedidos = (Array.isArray(nombres) ? nombres : [nombres]).map((n) => String(n));
+  if (!pedidos.length || pedidos.some((n) => !n.trim())) throw new Error("Falta `medios`, o trae un nombre vacío. NO se sacó nada.");
+  const nfc = (t) => String(t).normalize("NFC");
+  const r = await sinUsoDe(pedirUso);
+  const no = (motivo) => { throw new Error(motivo + " NO se sacó nada."); };
+  if (r.dudoso) no("La lectura de uso quedó DUDOSA —" + [r.sinLeer ? `${r.sinLeer} clip(s) sin medio legible` : null,
+    r.sinId.length ? `${r.sinId.length} ítem(s) sin id` : null, r.sinRecorrer.length ? `secuencias sin recorrer: ${r.sinRecorrer.join(", ")}` : null]
+    .filter(Boolean).join("; ") + "—: no se puede afirmar que algo sobre.");
+  if (r.fusionados.length) no(`El proyecto tiene clips fusionados (${r.fusionados.slice(0, 5).join(", ")}): sus fuentes figuran sin uso y no lo están, y no se sabe leerlas.`);
+  if (r.tx === null) no("No se pudo sellar la lectura: el panel no devolvió el sello, o cambió durante el recorrido (algo se escribió en el medio).");
+  const enUso = new Set(r.enUsoIds);
+  const noExisten = [], usados = [], ids = [], vistos = new Set(), avisos = [];
+  for (const n of pedidos) {
+    const hits = r.medios.filter((h) => nfc(h.nombre) === nfc(n));
+    if (!hits.length) { noExisten.push(n); continue; }
+    const enUsoDeEstos = hits.filter((h) => enUso.has(h.id));
+    if (enUsoDeEstos.length) { usados.push(`"${n}"` + (hits.length > 1 ? ` (${enUsoDeEstos.length} de ${hits.length} con ese nombre)` : "")); continue; }
+    if (hits.length > 1) avisos.push(`"${n}" son ${hits.length} ítems con el mismo nombre: salieron los ${hits.length}`);
+    for (const h of hits) if (!vistos.has(h.id)) { vistos.add(h.id); ids.push(h.id); }
+  }
+  if (usados.length) no(`EN USO, no se sacan: ${usados.join(", ")}.`);
+  if (noExisten.length) no(`No hay en el proyecto un medio que se llame EXACTAMENTE así: ${noExisten.map((n) => `"${n}"`).join(", ")}. Va el nombre completo, con la extensión.`);
+  const compartidos = r.comparteArchivo.filter((c) => vistos.has(c.id));
+  if (compartidos.length) avisos.push(`${compartidos.length} comparten archivo con algo en uso (${compartidos.slice(0, 3).map((c) => `"${c.nombre}" con "${c.enUsoComo[0]}"`).join(", ")}): salió el ítem, el archivo NO se borra`);
+  const s = await pedirSacar({ ids: ids, tx: r.tx });
+  return Object.assign({}, s, {
+    resumen: s.resumen + (avisos.length ? " · " + avisos.join(" · ") : "") +
+      ` · leído antes: ${r.clips} clip(s) en ${r.secuencias} secuencia(s), ninguno usa lo que se sacó`,
+    pedidos: pedidos, avisos: avisos, clipsLeidos: r.clips, secuenciasLeidas: r.secuencias
+  });
+}
+
+module.exports = { sinUsoDe, sacarMediosDe };

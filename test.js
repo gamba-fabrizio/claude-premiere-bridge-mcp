@@ -4707,6 +4707,10 @@ titulo("ninguna herramienta MCP declara un parametro que el verbo no lee");
 {
   const src = fs.readFileSync(path.join(raiz, "server/index.js"), "utf8");
   const GLOB = new Set(["proyecto", "secuencia"]);
+  /* Lo que el SERVIDOR consume y no llega al panel con ese nombre, anotado con su razón. `premiere_sacar_medios`
+     recibe NOMBRES y los resuelve a ids contra la lectura de uso (`sacarMediosDe`): al panel le llegan `ids` y `tx`,
+     a propósito, para que el verbo destructivo no decida por nombre. */
+  const RESUELTOS_EN_EL_SERVIDOR = { premiere_sacar_medios: ["medios"] };
   const problemas = [];
   let n = 0;
   for (const b of src.split(/registerTool\(/).slice(1)) {
@@ -4718,7 +4722,7 @@ titulo("ninguna herramienta MCP declara un parametro que el verbo no lee");
     const raros = verbos.filter((v) => !DERIVADA[v]);
     if (raros.length) { problemas.push(`${nom[1]} -> verbo desconocido "${raros[0]}"`); continue; }
     n++;
-    const ok2 = new Set([...verbos.flatMap((v) => DERIVADA[v]), ...GLOB]);
+    const ok2 = new Set([...verbos.flatMap((v) => DERIVADA[v]), ...GLOB, ...(RESUELTOS_EN_EL_SERVIDOR[nom[1]] || [])]);
     for (const m of b.slice(iSchema, iEnviar).matchAll(/\n {6}([A-Za-z_$][\w$]*)\s*:\s*z\s*\./g))
       if (!ok2.has(m[1])) problemas.push(`${nom[1]} (-> ${verbos.join(" + ")}) declara "${m[1]}"`);
   }
@@ -8106,6 +8110,67 @@ titulo("`transicion` reparte el fundido en cuadros enteros de cada lado, y sólo
     mal("el aviso de handle de `transicion` no usa los cuadros del reparto", "predecía 0,70 s donde quedaban 0,72 y 0,68");
   } else {
     ok("el reparto da k y N − k para todo N hasta 400 (con k/N crudo, " + crudos + " combinaciones pierden un cuadro), y sólo se usa con vecino");
+  }
+}
+
+/*
+ * `premiere_sacar_medios` NO SACA NADA QUE ESTÉ EN USO (2026-12-08). Medido forzándolo por el transporte: Premiere NO
+ * rechaza el borrado de un medio en uso —lo saca y BORRA sus clips del timeline, sin avisar—, así que la única
+ * protección es la decisión de `sacarMediosDe`. Se EJECUTA con un Premiere de mentira: rebota ENTERA si un medio está
+ * en uso (también uno de dos homónimos), si un nombre no existe o es parcial, si la lectura quedó dudosa, si hay
+ * clips fusionados o si el sello cambió durante el recorrido; y al panel sólo le llegan los ids libres con el sello.
+ * Y el verbo del panel exige el sello ANTES de su primera transacción, y no saca bins ni secuencias.
+ */
+titulo("`premiere_sacar_medios`: nada en uso sale, la llamada rebota entera, y el panel exige el sello");
+{
+  const guion = `
+    const { sacarMediosDe } = require(${JSON.stringify(path.join(__dirname, "server", "sin_uso.js"))});
+    const H = (id, nombre, ruta) => ({ id: id, nombre: nombre, bin: "(raíz)", esSecuencia: false, ruta: ruta || "/m/" + id + ".mov" });
+    const base = [H("u", "Usado.mov"), H("l", "Libre.mov"), H("g1", "Gemelo.mov", "/m/g1.mov"), H("g2", "Gemelo.mov", "/m/g2.mov"),
+      H("h1", "Mellizo.mov", "/m/h1.mov"), H("h2", "Mellizo.mov", "/m/h2.mov"), H("f", "Fuente.mov", "/m/usado.mov"), { id: "s", nombre: "Corte", bin: "(raíz)", esSecuencia: true }];
+    base[0].ruta = "/m/usado.mov";
+    const mundo = (o) => { o = o || {}; const pedidos = [];
+      const uso = async (p) => {
+        if (p.listar) return { hojas: o.hojas || base, saltados: 0, tx: 5 };
+        if (p.deItem !== undefined) return { recorrida: true, enUso: {}, clips: 0, sinLeer: 0, tx: 5 };
+        return { enUso: { u: 2, g1: 1 }, secuencias: [{ nombre: "Corte", id: "s", clips: 3 }], clips: 3, sinLeer: o.sinLeer || 0, total: 1, siguiente: null, tx: o.txTanda === undefined ? 5 : o.txTanda };
+      };
+      const sacar = async (p) => { pedidos.push(p); return { resumen: "sacados " + p.ids.length, sacados: p.ids }; };
+      return { uso: uso, sacar: sacar, pedidos: pedidos }; };
+    const caso = async (nombres, o) => { const m = mundo(o); try { const r = await sacarMediosDe(m.uso, m.sacar, nombres); return { ok: true, pedidos: m.pedidos, resumen: r.resumen }; } catch (e) { return { ok: false, pedidos: m.pedidos, error: String(e.message || e) }; } };
+    (async () => console.log(JSON.stringify({
+      libre: await caso(["Libre.mov"]), enUso: await caso(["Usado.mov"]), mezcla: await caso(["Libre.mov", "Usado.mov"]),
+      parcial: await caso(["Libre"]), mayus: await caso(["libre.mov"]), gemeloEnUso: await caso(["Gemelo.mov"]), mellizos: await caso(["Mellizo.mov"]),
+      fuente: await caso(["Fuente.mov"]), secuencia: await caso(["Corte"]), dudoso: await caso(["Libre.mov"], { sinLeer: 1 }),
+      selloCambia: await caso(["Libre.mov"], { txTanda: 6 }), vacio: await caso([]),
+      fusionado: await caso(["Libre.mov"], { hojas: base.concat([Object.assign(H("m", "Merged"), { esFusionado: true })]) }) })))()
+      .catch((e) => console.log(JSON.stringify({ error: String(e && e.stack || e) })));`;
+  const c = require("child_process").spawnSync(process.execPath, ["-e", guion], { encoding: "utf8" });
+  let r = null;
+  try { r = JSON.parse(String(c.stdout).trim().split("\n").pop()); } catch (e) { r = { error: "no devolvió JSON: " + String(c.stderr || c.stdout).slice(0, 300) }; }
+  const sinC = (t) => (t || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  const pan = sinC(cuerpoDeFuncion(srcComandos, "async function sacarMedios("));
+  const rebotan = ["enUso", "mezcla", "parcial", "mayus", "gemeloEnUso", "secuencia", "dudoso", "selloCambia", "vacio", "fusionado"];
+  const iSello = pan.indexOf("params.tx !== SESION.transacciones"), iTx = pan.indexOf("transaccion(project");
+  if (r.error) {
+    mal("no se pudo ejecutar `sacarMediosDe`", r.error);
+  } else if (rebotan.some((k) => r[k].ok || r[k].pedidos.length)) {
+    mal("`sacarMediosDe` saca algo que no debía, o no rebota ENTERA",
+      "Premiere no rechaza el borrado de un medio en uso: le borra los clips del timeline. Pasaron: " + rebotan.filter((k) => r[k].ok || r[k].pedidos.length).join(", "));
+  } else if (!r.libre.ok || JSON.stringify(r.libre.pedidos) !== JSON.stringify([{ ids: ["l"], tx: 5 }])) {
+    mal("`sacarMediosDe` no saca un medio libre por su id y con el sello", JSON.stringify(r.libre));
+  } else if (!r.mellizos.ok || r.mellizos.pedidos[0].ids.join() !== "h1,h2" || !/mismo nombre/.test(r.mellizos.resumen)) {
+    mal("dos homónimos libres no salen los dos, o no se dice", JSON.stringify(r.mellizos));
+  } else if (!r.fuente.ok || r.fuente.pedidos[0].ids.join() !== "f" || !/el archivo NO se borra/.test(r.fuente.resumen)) {
+    mal("la fuente que comparte archivo con algo en uso no sale, o sale sin el aviso del archivo", JSON.stringify(r.fuente));
+  } else if (!/EN USO/.test(r.enUso.error) || !/EXACTAMENTE/.test(r.parcial.error) || !/DUDOSA/.test(r.dudoso.error) || !/fusionados/.test(r.fusionado.error) || !/sellar/.test(r.selloCambia.error)) {
+    mal("un rebote de `sacarMediosDe` no dice por qué", JSON.stringify({ enUso: r.enUso.error, parcial: r.parcial.error, dudoso: r.dudoso.error, fusionado: r.fusionado.error, sello: r.selloCambia.error }).slice(0, 400));
+  } else if (!pan || iSello === -1 || iTx === -1 || iSello > iTx || !/typeof params\.tx !== "number"/.test(pan)) {
+    mal("el verbo `sacarMedios` no exige el sello antes de su primera transacción", "sin él saca contra una lectura que ya no vale");
+  } else if (!/bins\.length\) throw/.test(pan) || !/esSecuencia !== false\) \{\s*throw/.test(pan) || !/i \+= TOPE_LOTE/.test(pan) || !/!despues\.has\(o\.id\)/.test(pan)) {
+    mal("el verbo `sacarMedios` saca bins o secuencias, no corta por `TOPE_LOTE`, o no relee el árbol por id", "una secuencia que no se pudo comprobar tampoco sale");
+  } else {
+    ok("`sacarMediosDe` rebota entera en 10 casos y saca por id con el sello; el panel exige el sello, corta por lote y relee");
   }
 }
 

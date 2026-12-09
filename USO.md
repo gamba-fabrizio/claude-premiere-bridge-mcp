@@ -137,8 +137,7 @@ en `CLAUDE.md`.
 - **`marcar` cuantiza al cuadro.** Con `clip`, el marcador va al MEDIO: `segundos` es tiempo de
   fuente y aparece en toda instancia de ese material. Con comentario y color son tres transacciones,
   y el resumen dice cuántos Cmd+Z: como todo verbo que escribe en varias, cuenta las que corrieron.
-- **`subclip` de un medio SIN AUDIO o SIN VIDEO va con `tomar`** (`video` o `audio`): sin pasarlo entra igual,
-  pero prueba antes con los dos streams y cada intento es un Cmd+Z más —el resumen los cuenta—. `tomo` dice qué llevó.
+- **`subclip` de un medio SIN AUDIO o SIN VIDEO va con `tomar`** (`video`/`audio`): sin él entra, con un Cmd+Z más por intento.
 - **`transicion` es solo video** y no se relee: el conteo prueba que apareció, y dice el reparto en cuadros. Con HUECO del
   otro lado —o en la cola del último clip— ignora la alineación. **`editar` sobre el borde que toca un fundido lo SACA**.
 - **Con dos efectos del mismo nombre** —dos Lumetri—, pasá `indiceEfecto`: 0 el primero, y `efectos` los
@@ -171,6 +170,7 @@ en `CLAUDE.md`.
   scratchpad (`/private/tmp`), ni al proyecto de prueba un medio de OTRO trabajo: cuando el archivo se va, el proyecto
   saca Link Media en cada apertura, que traba el Cmd+Q del reinicio. Se saca con Offline All y guardando.
 - **Las rutas que devuelve la API vienen en NFD**: pasalas tal cual, nunca retipeadas.
+- **`sacar_medios` es por nombre EXACTO y rebota ENTERA si algo está en uso**: Premiere a un medio en uso le BORRA los clips.
 - **`cerrar_proyecto` guarda antes de cerrar y no descarta nunca.** No cierra el último abierto ni
   uno cuyo `.prproj` ya no está en disco —guardarlo abriría un cartel que el panel no ve—: esos los
   cierra el editor. Si el que cerrás tenía el foco, el foco se va solo a otro, y el resumen dice a

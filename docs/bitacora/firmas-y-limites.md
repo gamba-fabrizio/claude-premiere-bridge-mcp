@@ -46,6 +46,8 @@ cuál sirvió no es que la llamada no tire, sino **el efecto observable**.
 - **El handle de `transicion` NO resta el timecode de arranque del medio**, y **Premiere TRUNCA cada lado del
   fundido por separado**: se pide un cuadro de más a medio cuadro, sólo con clip de los dos lados (2026-12-08).
   → «El handle y el timecode del medio», «Premiere trunca cada lado del fundido»
+- **Premiere NO rechaza sacar un medio EN USO: le borra los clips del timeline**, callado. `premiere_sacar_medios`
+  decide antes con la lectura de uso, y rebota entera (2026-12-08). → «Sacar medios del proyecto»
 
 ## Las que costaron caro
 
@@ -582,4 +584,33 @@ la cuenta. Si el Cmd+Z del recorte lo repone no se midió.
 Y del banco de pruebas: un cartel de Link Media traba el cierre de Premiere, y el panel sigue contestando con el
 cartel puesto. Salió por medios de otro trabajo importados al proyecto de prueba, que después se archivó. Se saca
 con Offline All y guardando.
+
+## Sacar medios del proyecto (2026-12-08)
+
+**Lo que hace la API**, medido con `FolderItem.createRemoveItemAction(item)`:
+
+```
+un medio suelto, sin uso         sale del panel; el archivo queda en el disco
+un medio EN USO                  SALE IGUAL, y Premiere le BORRA los clips del timeline, sin avisar:
+                                 la secuencia pasó de 4 clips a 2, con un hueco de 0 a 3 s
+el Cmd+Z de cada uno             repone el ítem en su bin y, si los había borrado, los clips en su lugar
+subclips, medios OFFLINE         salen como cualquiera
+16 ítems                         dos transacciones (10 + 6), dos Cmd+Z
+```
+
+Premiere no protege nada: lo único entre un nombre mal escrito y un timeline con huecos es la decisión de qué está
+en uso. `revisar` sobre la secuencia rota contestó «sin problemas»: un hueco al principio no es un error para él.
+
+**Cómo está repartido.** El verbo del panel, `sacarMedios`, saca IDS y no decide nada: de a `TOPE_LOTE` por
+transacción, rebota bins y secuencias, y relee el árbol por id. La decisión vive en `sacarMediosDe`
+(`server/sin_uso.js`), que es lo que llama `premiere_sacar_medios`: corre la lectura de `premiere_sin_uso` y rebota
+ENTERA, sin sacar ninguno, si un medio está en uso —aunque sea una de varias copias con ese nombre—, si un nombre
+no existe o es parcial, si la lectura quedó dudosa, o si el proyecto tiene clips fusionados. Los nombres son
+EXACTOS, con mayúsculas y extensión.
+
+**El sello.** El panel no puede repetir la lectura de uso sin barrer el proyecto en una llamada, así que exige
+`tx`: las transacciones de la sesión que devolvió `usoDeMedios` al leer. Si el bridge escribió algo en el medio,
+rebota. Lo que NO ve es lo que el editor haga a mano en esos segundos: no se opera con el editor trabajando.
+
+**Sin medir**: un proyecto pesado, y los clips fusionados, que hacen rebotar la llamada entera.
 
