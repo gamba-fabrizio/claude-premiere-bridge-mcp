@@ -11119,6 +11119,248 @@ titulo("`subtitular.py` en UNA línea y en automático: sin posesivos ni cuantif
   }
 }
 
+/* ---------- velocidad.js: cada guarda frena ANTES de que salga una tecla ---------- */
+
+titulo("velocidad.js: cuando una guarda frena no sale ninguna tecla, y el veredicto mira el plano entero");
+/*
+ * La herramienta manda teclas a Premiere, y una tecla que cae en otro lado es daño: «50» y Enter en el Timeline
+ * mueven el playhead, y en otro proyecto le cambian la velocidad a un clip ajeno (pasó el 2026-12-10). Sus guardas se
+ * midieron a mano sólo por el camino bueno, así que acá se corre `cambiarVelocidad` con un mundo de mentira y se mira
+ * QUÉ SALIÓ en cada caso: no que tire, sino que antes de tirar no haya mandado nada.
+ */
+{
+  const guion = `
+    const v = require(${JSON.stringify(path.join(raiz, "herramientas", "velocidad.js"))});
+    const B = "com.adobe.PremierePro.26";
+    const mundo = (w) => {
+      const log = [];
+      const clips = [
+        { pista: "V1", indice: 0, nombre: "a.mp4", desde: 0, hasta: 8, entrada: 0, velocidad: 1, cuadros: { desde: 0, hasta: 200 } },
+        { pista: "V2", indice: 0, nombre: "t.mov", desde: 0, hasta: 8, entrada: 0, velocidad: 1, cuadros: { desde: 0, hasta: 200 } },
+        { pista: "A1", indice: 0, nombre: "a.mp4", desde: 0, hasta: 8, entrada: 0, velocidad: 1, cuadros: { desde: 0, hasta: 200 } } ];
+      let sel = [], dialogo = false, tipeado = null;
+      const d = {
+        esperaDialogo: 20, dormir: async () => {}, decir: (t) => log.push("decir:" + t),
+        bloqueada: () => w.bloqueada === true, kmCorre: () => w.sinKM !== true,
+        traerPremiere: () => log.push("traer"), alFrente: () => w.frente || B,
+        ventanas: () => dialogo ? ["p.prproj", "Clip Speed / Duration"] : ["p.prproj"],
+        menu: (...r) => { log.push("menu:" + r.join(">")); if (r[0] === "Clip" && w.sinDialogo !== true) dialogo = true; },
+        tipear: (t) => { log.push("tipear:" + t); tipeado = Number(t); },
+        tecla: (k) => {
+          log.push("tecla:" + k);
+          if (!dialogo) return;
+          let cuales = sel.slice();
+          if (w.audioAfuera) cuales = cuales.filter((k2) => k2[0] === "V");
+          if (w.ajeno) cuales.push("V2[0]");
+          for (const c of clips) if (cuales.indexOf(c.pista + "[" + c.indice + "]") !== -1) c.velocidad = tipeado / 100;
+          if (w.noCierra !== true) dialogo = false;
+        },
+        enviar: async (verbo, p) => {
+          if (verbo === "proyectosAbiertos") return { proyectos: w.dos ? [{ nombre: "P" }, { nombre: "Q" }] : [{ nombre: "P" }] };
+          if (verbo === "secuencias") return {};
+          if (verbo === "clips") return { clips: JSON.parse(JSON.stringify(clips)) };
+          if (verbo === "estado") return { info: { proyectoNombre: w.otroProyecto ? "Q" : "P", secuencia: w.otraSecuencia ? "T" : "S" } };
+          if (verbo === "seleccionar") {
+            log.push("seleccionar:" + (p.vinculados === true ? "plano" : "solo"));
+            sel = p.vinculados === true ? ["V1[0]", "A1[0]"] : ["V1[0]"];
+            return { quedo: w.noQuedo !== true, resumen: "r", vinculados: p.vinculados === true ? ["A1[0]"] : undefined,
+                     vinculadosFaltan: w.faltan ? ["A1[0]"] : [] };
+          }
+          throw new Error("verbo que el mundo no conoce: " + verbo);
+        } };
+      return { d, log, clips };
+    };
+    const corre = async (w, extra) => {
+      const m = mundo(w);
+      const a = Object.assign({ proyecto: "P", secuencia: "S", pista: "V1", indice: 0, pct: 50, soloClip: false }, extra || {});
+      let codigo = null, tiro = null;
+      try { codigo = await v.cambiarVelocidad(a, m.d); } catch (e) { tiro = String(e.message); }
+      return { codigo, tiro, log: m.log.filter((l) => !/^decir:/.test(l)), dijo: m.log.filter((l) => /^decir:/.test(l)).join(" | "),
+               vel: m.clips.map((c) => c.velocidad) };
+    };
+    const args = (l) => { try { v.argumentos(l); return "ok"; } catch (e) { return "tira"; } };
+    const base = ["--proyecto", "P", "--secuencia", "S", "--pista", "V1", "--indice", "0"];
+    (async () => console.log(JSON.stringify({
+      feliz: await corre({}), solo: await corre({}, { soloClip: true }),
+      bloqueada: await corre({ bloqueada: true }), sinKM: await corre({ sinKM: true }), dos: await corre({ dos: true }),
+      frente: await corre({ frente: "com.otra.app" }), faltan: await corre({ faltan: true }), noQuedo: await corre({ noQuedo: true }),
+      otroProyecto: await corre({ otroProyecto: true }), otraSecuencia: await corre({ otraSecuencia: true }),
+      sinDialogo: await corre({ sinDialogo: true }), noCierra: await corre({ noCierra: true }),
+      audioAfuera: await corre({ audioAfuera: true }), ajeno: await corre({ ajeno: true }),
+      args: [args(base.concat(["--pct", "50"])), args(base.concat(["--pct", "0"])), args(base), args(base.concat(["--pct", "50", "--inventado"])),
+             args(["--proyecto", "P", "--secuencia", "S", "--pista", "1", "--indice", "0", "--pct", "50"])],
+      dialogo: [v.esDialogo("Clip Speed / Duration"), v.esDialogo("p.prproj"), v.esDialogo("")] })))();`;
+  let r;
+  try { r = JSON.parse(require("child_process").execFileSync(process.execPath, ["-e", guion], { encoding: "utf8" })); }
+  catch (e) { r = { error: String(e.stderr || e.message || e).slice(0, 400) }; }
+  const pos = (l, pat) => l.findIndex((x) => pat.test(x));
+  const tecleo = (x) => x.log.some((l) => /^(tipear|tecla):/.test(l));
+  const abrio = (x) => x.log.some((l) => /^menu:Clip/.test(l));
+  const menues = (x) => x.log.some((l) => /^menu:/.test(l));
+  if (r.error) mal("`velocidad.js` no se pudo correr con el mundo de mentira", r.error);
+  else {
+    const f = r.feliz.log;
+    const iFoco = pos(f, /^menu:Window>Timelines>S$/), iSel = pos(f, /^seleccionar:plano$/), iClip = pos(f, /^menu:Clip>Speed\/Duration/),
+      iTip = pos(f, /^tipear:50$/), iEnter = pos(f, /^tecla:36$/);
+    const antesDeTodo = ["bloqueada", "sinKM", "dos"].filter((k) => r[k].tiro === null || r[k].log.length);
+    const antesDelDialogo = ["frente", "faltan", "noQuedo", "otroProyecto", "otraSecuencia"].filter((k) => r[k].tiro === null || abrio(r[k]) || tecleo(r[k]));
+    if (r.feliz.codigo !== 0 || [iFoco, iSel, iClip, iTip, iEnter].some((i) => i === -1) || !(iFoco < iSel && iSel < iClip && iClip < iTip && iTip < iEnter)) {
+      mal("`velocidad.js` no enfoca por menú, selecciona el plano, abre el diálogo y recién ahí tipea, en ese orden", JSON.stringify(r.feliz).slice(0, 300));
+    } else if (f.some((l) => /^tecla:(?!36$)/.test(l)) || JSON.stringify(r.feliz.vel) !== "[0.5,1,0.5]") {
+      mal("`velocidad.js` manda otra tecla que el Enter —Shift+3 ALTERNA de secuencia— o no deja el plano entero a la velocidad pedida",
+          JSON.stringify({ log: f, vel: r.feliz.vel }));
+    } else if (antesDeTodo.length) {
+      mal("`velocidad.js` hace algo con la pantalla bloqueada, sin Keyboard Maestro o con dos proyectos abiertos: " + antesDeTodo.join(", "),
+          "ahí no tiene que salir nada, ni el menú: " + JSON.stringify(antesDeTodo.map((k) => r[k].log)));
+    } else if (menues(r.frente)) {
+      mal("`velocidad.js` manda el menú sin Premiere al frente", JSON.stringify(r.frente.log));
+    } else if (antesDelDialogo.length) {
+      mal("`velocidad.js` abre el diálogo o tipea cuando la selección o el estado no son los pedidos: " + antesDelDialogo.join(", "),
+          JSON.stringify(antesDelDialogo.map((k) => r[k].log)));
+    } else if (r.sinDialogo.tiro === null || tecleo(r.sinDialogo)) {
+      mal("`velocidad.js` TIPEA sin que haya aparecido el diálogo", "el porcentaje y el Enter le caen a lo que tenga el foco · " + JSON.stringify(r.sinDialogo.log));
+    } else if (r.noCierra.tiro === null || !/SIGUE ABIERTO/.test(r.noCierra.tiro)) {
+      mal("`velocidad.js` da por bueno un diálogo que quedó abierto después del Enter", JSON.stringify(r.noCierra));
+    } else if (r.audioAfuera.codigo !== 2 || !/A1\[0\]/.test(r.audioAfuera.dijo)) {
+      mal("`velocidad.js` da por bueno un cambio que dejó el audio vinculado a 1x", "es el agujero del 2026-12-10 · " + JSON.stringify(r.audioAfuera).slice(0, 300));
+    } else if (r.ajeno.codigo !== 3 || !/V2\[0\]/.test(r.ajeno.dijo)) {
+      mal("`velocidad.js` no ve que cambió un clip que no era del plano", JSON.stringify(r.ajeno).slice(0, 300));
+    } else if (r.solo.codigo !== 0 || pos(r.solo.log, /^seleccionar:solo$/) === -1 || JSON.stringify(r.solo.vel) !== "[0.5,1,1]" || !/NO se tocaron/.test(r.solo.dijo)) {
+      mal("`--solo-clip` no toca sólo el clip nombrado, o no lo dice", JSON.stringify(r.solo).slice(0, 300));
+    } else if (r.args.join() !== "ok,tira,tira,tira,tira" || r.dialogo.join() !== "true,false,false") {
+      mal("`velocidad.js` acepta argumentos malos o reconoce mal la ventana del diálogo", JSON.stringify({ args: r.args, dialogo: r.dialogo }));
+    } else {
+      ok("`velocidad.js`: 10 guardas frenan sin mandar una tecla, el orden es foco → plano → diálogo → tipear, y el veredicto ve el audio a 1x y el clip ajeno");
+    }
+  }
+}
+
+/* ---------- recargar.js: que el panel haya vuelto no es que el PROYECTO haya vuelto ---------- */
+
+titulo("recargar.js exige que el proyecto esté abierto después de reabrir, no sólo el panel");
+/*
+ * El 2026-12-11 una encuesta de Adobe dejó a Premiere en «Initialization…»: el panel latía y no había proyecto. El
+ * chequeo del cartel mira la ventana del FRENTE y con otra app adelante no puede mirar, así que el reinicio habría
+ * dicho que salió bien. Se le pregunta al panel, y las rutas se comparan normalizadas: la API las da en NFD.
+ */
+{
+  const fVolvio = cuerpoDeFuncion(srcRecargar, "function proyectoVolvio(");
+  const fEsperar = cuerpoDeFuncion(srcRecargar, "async function esperarProyecto(");
+  const r = (() => {
+    if (!fVolvio || !fEsperar) return { error: "falta proyectoVolvio o esperarProyecto" };
+    const guion = `
+      const vm = require("vm");
+      const ctx = { ESPERA_PROYECTO_S: 0.08, dormir: (ms) => new Promise((r) => setTimeout(r, 5)), Date: Date };
+      vm.runInNewContext(${JSON.stringify(fVolvio + "\n" + fEsperar)} + "\\nthis.v = proyectoVolvio; this.e = esperarProyecto;", ctx);
+      const nfc = "/V/Edici\\u00f3n/P.prproj", nfd = nfc.normalize("NFD");
+      const tarde = () => { let n = 0; return async () => ({ proyectos: ++n < 3 ? [] : [{ ruta: nfd }] }); };
+      (async () => console.log(JSON.stringify({
+        igual: ctx.v([{ ruta: nfc }], nfc), unicode: ctx.v([{ ruta: nfd }], nfc), otro: ctx.v([{ ruta: "/V/Otro.prproj" }], nfc),
+        vacio: ctx.v([], nfc), nulo: ctx.v(null, nfc), sinRuta: ctx.v([{ ruta: "" }, null], nfc),
+        llega: await ctx.e(tarde(), nfc), nunca: await ctx.e(async () => ({ proyectos: [] }), nfc),
+        mudo: await ctx.e(async () => { throw new Error("no contesta"); }, nfc) })))();`;
+    try { return JSON.parse(require("child_process").execFileSync(process.execPath, ["-e", guion], { encoding: "utf8" })); }
+    catch (e) { return { error: String(e.stderr || e.message || e).slice(0, 300) }; }
+  })();
+  const cuerpo = (cuerpoDeFuncion(srcRecargar, "async function reiniciarPremiere(") || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  const iCarga = cuerpo.indexOf("l.cargadoEn > marca"), iEspera = cuerpo.indexOf("await esperarProyecto(enviar, ruta)"),
+    iNoVolvio = cuerpo.indexOf("if (!vol.volvio)"), iBien = cuerpo.indexOf("return true", iCarga);
+  const rama = iNoVolvio === -1 ? "" : cuerpo.slice(iNoVolvio, iBien);
+  if (r.error) mal("las piezas de `recargar.js` que miran si el proyecto volvió no se pudieron ejecutar", r.error);
+  else if (r.igual !== true || r.unicode !== true) {
+    mal("`proyectoVolvio` no reconoce el proyecto cuando la ruta viene en otra forma Unicode", "un proyecto con acento «no volvería» nunca · " + JSON.stringify(r));
+  } else if (r.otro !== false || r.vacio !== false || r.nulo !== false || r.sinRuta !== false) {
+    mal("`proyectoVolvio` da por vuelto un proyecto que no está", JSON.stringify(r));
+  } else if (r.llega.volvio !== true || r.nunca.volvio !== false || r.mudo.volvio !== false || r.mudo.abiertos !== null) {
+    mal("`esperarProyecto` no espera a que aparezca, o da por vuelto uno que no apareció o un panel que no contesta", JSON.stringify(r));
+  } else if (iCarga === -1 || iEspera === -1 || iBien === -1 || !(iCarga < iEspera && iEspera < iBien) || !/return false/.test(rama)) {
+    mal("el reinicio no exige el proyecto abierto antes de darse por bueno", "con el panel latiendo y sin proyecto diría «panel NUEVO cargado»");
+  } else {
+    ok("`recargar.js` le pregunta al panel si el proyecto volvió, compara las rutas normalizadas y no se da por bueno sin él");
+  }
+}
+
+/* ---------- importar: un medio REESCRITO en la misma ruta, en la misma sesión de Premiere ---------- */
+
+titulo("importar rebota un .mov que esta sesión de Premiere ya leyó con otro contenido, y avisa lo dudoso");
+/*
+ * Medido el 2026-12-11: un .mov ProRes regenerado con el mismo nombre y reimportado sin reiniciar salió NEGRO en el
+ * export, o con cuadros del archivo viejo mezclados, y los tres verbos contestaron bien. La guarda vive en el
+ * transporte. Sus dos peores fallos son opuestos y se prueban los dos: dejar pasar el reescrito, y rebotar uso
+ * correcto —el mismo archivo sin cambiar, uno de OTRA sesión de Premiere, o uno que sólo es sospechoso por fechas—.
+ */
+{
+  const br = require(path.join(raiz, "server", "bridge.js"));
+  const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "bridge-reescrito-"));
+  try {
+    const reg = path.join(tmp, "importados.json"), mov = path.join(tmp, "Edición.mov"), otro = path.join(tmp, "otro.mov");
+    fs.writeFileSync(mov, "uno"); fs.writeFileSync(otro, "x");
+    const S = { pid: 111, inicio: 5000 };
+    const m = br.medioReescrito;
+    const st = { mtimeMs: 9000, size: 10, birthtimeMs: 8000 };
+    const puros = [
+      m(st, { mtimeMs: 9000, size: 10 }, 5000), m(st, { mtimeMs: 8500, size: 10 }, 5000), m(st, { mtimeMs: 9000, size: 11 }, 5000),
+      m({ mtimeMs: 9000, size: 10, birthtimeMs: 1000 }, undefined, 5000), m(st, undefined, 5000),
+      m({ mtimeMs: 4000, size: 10, birthtimeMs: 1000 }, undefined, 5000), m(null, { mtimeMs: 1, size: 1 }, 5000)].join();
+    br.anotarImportados(S, [mov.normalize("NFD")], reg);
+    const igual = br.reescritosDe([mov, otro], S, reg);
+    const otraSesion = [Object.keys(br.leerImportados({ pid: 112, inicio: 5000 }, reg)).length,
+      Object.keys(br.leerImportados({ pid: 111, inicio: 6000 }, reg)).length, Object.keys(br.leerImportados(S, reg)).length].join();
+    fs.writeFileSync(mov, "dos, más largo");
+    const cambiado = br.reescritosDe([mov, otro], S, reg);
+    const sinSesion = br.reescritosDe([mov], null, reg);
+    const enOtra = br.reescritosDe([mov], { pid: 112, inicio: Date.now() + 1e6 }, reg);
+    const src = fs.readFileSync(path.join(raiz, "server", "bridge.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const pre = cuerpoDeFuncion(src, "importar: (p) =>") || "";
+    const iViejos = pre.indexOf("reescritosDe(existen, sesionPremiere())"), iRebota = pre.indexOf("if (viejos.length)"), iRotos = pre.indexOf("const rotos");
+    /* No `cuerpoDeFuncion`: el `params = {}` de la firma le cierra la llave antes de entrar al cuerpo. */
+    const env = src.slice(Math.max(0, src.indexOf("async function enviar(")));
+    const iErr = env.indexOf("if (r.error) throw"), iAnota = env.indexOf('if (cmd === "importar") avisarYAnotarImportados(params, r)'), iRet = env.indexOf("return r;", iErr);
+    if (puros !== ",seguro,seguro,posible,,,") {
+      mal("`medioReescrito` no separa el archivo que cambió del que no, o lo seguro de lo sospechoso por fechas", puros);
+    } else if (igual.length || otraSesion !== "0,0,1") {
+      mal("el registro de importados rebota el mismo archivo sin cambiar, o vale para OTRA sesión de Premiere",
+          "tras reiniciar Premiere el archivo se lee de nuevo: ahí rebotar es rechazar uso correcto · " + JSON.stringify({ igual, otraSesion }));
+    } else if (cambiado.length !== 1 || cambiado[0].caso !== "seguro" || cambiado[0].ruta !== mov) {
+      mal("un archivo importado en esta sesión que cambió en el disco no se reconoce", "la ruta se anotó en NFD y se busca en NFC · " + JSON.stringify(cambiado));
+    } else if (sinSesion.length || enOtra.length) {
+      mal("sin sesión de Premiere, o en otra, se informa un reescrito que no se puede saber", JSON.stringify({ sinSesion, enOtra }));
+    } else if (iViejos === -1 || iRebota === -1 || iRotos === -1 || !(iViejos < iRebota && iRebota < iRotos) ||
+               !/x\.caso === "seguro" && EXT_REBOTA_REESCRITO\.test\(x\.ruta\)/.test(pre) || !/return `"importar": \$\{viejos\.length/.test(pre.slice(iRebota, iRotos))) {
+      mal("el prevuelo de `importar` no rebota el .mov reescrito, o rebota también lo que sólo es sospechoso",
+          "lo dudoso se avisa: rebotarlo rechaza un archivo que Premiere quizá nunca leyó");
+    } else if (iErr === -1 || iAnota === -1 || iRet === -1 || !(iErr < iAnota && iAnota < iRet)) {
+      mal("`enviar` no anota lo importado después de un `importar` que contestó bien", "sin registro no hay con qué reconocer el archivo cuando vuelve cambiado");
+    } else {
+      ok("`importar` rebota el .mov reescrito en la misma sesión de Premiere, no el mismo archivo ni el de otra sesión, y lo dudoso sólo lo avisa");
+    }
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* era temporal */ }
+  }
+}
+
+/* ---------- estado y exportar dicen cuánta memoria ocupa Premiere ---------- */
+
+titulo("estado y exportar informan la memoria de Premiere, sin umbral y sin frenar si no se puede leer");
+{
+  const br = require(path.join(raiz, "server", "bridge.js"));
+  const leidos = [br.memoriaDe("Adobe Premiere Pro 2026 [1]: 64-bit    Footprint: 2106 MB (4096 bytes per page)"),
+    br.memoriaDe("Footprint: 96.3 GB"), br.memoriaDe("Footprint: 512 KB"), br.memoriaDe("sin el dato"), br.memoriaDe(null)].join();
+  const src = fs.readFileSync(path.join(raiz, "server", "bridge.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const env = src.slice(Math.max(0, src.indexOf("async function enviar(")));
+  const fMem = cuerpoDeFuncion(src, "function memoriaDePremiere(") || "";
+  if (leidos !== "2.1,96.3,0,,") {
+    mal("`memoriaDe` no lee el footprint en GB, o inventa un número cuando no está", leidos);
+  } else if (!/if \(cmd === "estado" \|\| cmd === "exportar"\) \{\s*const gb = memoriaDePremiere\(\);\s*if \(gb !== null\)/.test(env)) {
+    mal("`estado` y `exportar` no informan la memoria de Premiere, o la informan sin haberla leído",
+        "una tanda de exports llegó a 105 GB en una máquina de 32 y se descubrió a mitad");
+  } else if (!/timeout: 3000/.test(fMem) || !/catch \(e\) \{ return null; \}/.test(fMem) || /ps["', ]+-o/.test(fMem)) {
+    mal("`memoriaDePremiere` no tiene tope de tiempo, tira si `footprint` falla, o mide con `ps`", "rss no cuenta lo comprimido ni el swap");
+  } else {
+    ok("`estado` y `exportar` dicen cuántos GB ocupa Premiere, leídos con `footprint`, con tope de 3 s y callando si no se puede");
+  }
+}
+
 if (fallos) {
   console.log(fallos === 1 ? "1 falla" : fallos + " fallas");
   process.exit(1);

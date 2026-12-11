@@ -103,6 +103,99 @@ const ameAbierto = () => procesoAbierto(/\/Contents\/MacOS\/Adobe Media Encoder[
    Premiere en sus argumentos y sobrevive al cierre. */
 const premiereAbierto = () => procesoAbierto(/\/Contents\/MacOS\/Adobe Premiere Pro[^/]*$/);
 
+/*
+ * UN MEDIO REESCRITO EN LA MISMA RUTA, EN LA MISMA SESIÓN DE PREMIERE (2026-12-11, de un reporte del 11/11).
+ *
+ * Premiere guarda en memoria, por RUTA, lo que leyó de un archivo. Si el archivo se regenera con el mismo nombre
+ * y se vuelve a importar sin reiniciar —aunque se haya sacado del proyecto en el medio—, lo lee con lo viejo.
+ * Medido en el proyecto de prueba con .mov ProRes, exportando y midiendo el cuadro de afuera: con otro largo, el
+ * export salió NEGRO entero; con el mismo largo, mezcló cuadros del archivo nuevo con cuadros del VIEJO. Las dos
+ * veces `importar`, `armarSecuencia` y `exportar` contestaron bien. Los mismos bytes con otro nombre, bien; y
+ * tras reiniciar Premiere, bien. Es INTERMITENTE —3 de 4 con ProRes— y un .mp4, un .png y un .mov H.264 salieron
+ * bien una vez cada uno, que no alcanza para darlos por seguros: por eso el .mov REBOTA y el resto AVISA.
+ *
+ * Lo ve el transporte y no el panel: es disco y procesos. La sesión de Premiere es su pid con su hora de
+ * arranque; lo importado por acá se anota con fecha y tamaño. Lo que Premiere leyó al ABRIR el proyecto no pasó
+ * por acá: ése se sospecha por las fechas —el archivo nació antes de que arrancara Premiere y cambió después;
+ * regenerar con ffmpeg conserva la fecha de creación, medido—, y sólo se avisa, porque no se sabe si lo leyó.
+ */
+const ARCHIVO_IMPORTADOS = path.join(CARPETA, "importados.json");
+const EXT_REBOTA_REESCRITO = /\.mov$/i;
+/** `{ pid, inicio }` del Premiere que corre, o null si no hay o no se pudo mirar. */
+function sesionPremiere() {
+  try {
+    const o = require("child_process").execFileSync("ps", ["-axo", "pid=,lstart=,comm="], { encoding: "utf8", timeout: 5000 });
+    for (const l of o.split("\n")) {
+      const m = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$/.exec(l);
+      if (!m || !/\/Contents\/MacOS\/Adobe Premiere Pro[^/]*$/.test(m[3].trim())) continue;
+      const inicio = Date.parse(m[2]);
+      return Number.isFinite(inicio) ? { pid: Number(m[1]), inicio: inicio } : null;
+    }
+  } catch (e) { /* no se pudo mirar: no se sabe */ }
+  return null;
+}
+/*
+ * CUÁNTA MEMORIA OCUPA PREMIERE (2026-12-11, de un reporte del 11/11: 105 GB en una máquina de 32, a mitad de
+ * una tanda de exports). Va en `estado` y en `exportar`, que es donde se dispara: con un medio reescrito, un
+ * export de 4 s lo llevó de 3,1 a 7,2 GB y de 4,2 a 9,3, contra ningún aumento en el control. `footprint` y no
+ * `ps -o rss`, que no cuenta lo comprimido ni lo que fue a swap. Tarda 0,15 s con Premiere recién abierto; con
+ * decenas de GB no está medido, así que lleva tope de 3 s y si no contesta no se dice nada. Sin umbral: ningún
+ * número medido separa «mucho» de «normal para este proyecto», y un export no se frena por uno inventado.
+ */
+function memoriaDe(textoFootprint) {
+  const m = /Footprint:\s*([\d.]+)\s*(KB|MB|GB)/i.exec(String(textoFootprint || ""));
+  if (!m) return null;
+  const gb = Number(m[1]) * { KB: 1 / 1048576, MB: 1 / 1024, GB: 1 }[m[2].toUpperCase()];
+  return Number.isFinite(gb) ? Math.round(gb * 10) / 10 : null;
+}
+function memoriaDePremiere() {
+  const s = sesionPremiere();
+  if (!s) return null;
+  try {
+    return memoriaDe(require("child_process").execFileSync("footprint", ["-p", String(s.pid)],
+      { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch (e) { return null; }
+}
+
+/** Lo anotado de ESTA sesión de Premiere: de otra no vale, y se lee como vacío. */
+function leerImportados(sesion, archivo) {
+  try {
+    const j = JSON.parse(require("fs").readFileSync(archivo || ARCHIVO_IMPORTADOS, "utf8"));
+    return j && sesion && j.pid === sesion.pid && j.inicio === sesion.inicio && j.rutas ? j.rutas : {};
+  } catch (e) { return {}; }
+}
+function anotarImportados(sesion, rutas, archivo) {
+  const fsx = require("fs");
+  if (!sesion || !rutas.length) return;
+  const todas = leerImportados(sesion, archivo);
+  for (const r of rutas) {
+    try { const st = fsx.statSync(r); todas[String(r).normalize("NFC")] = { mtimeMs: st.mtimeMs, size: st.size }; }
+    catch (e) { /* ya no está: no se anota */ }
+  }
+  try { fsx.writeFileSync(archivo || ARCHIVO_IMPORTADOS, JSON.stringify({ pid: sesion.pid, inicio: sesion.inicio, rutas: todas })); }
+  catch (e) { /* sin registro no hay guarda, pero importar no se frena por esto */ }
+}
+/**
+ * "seguro": se importó por acá en esta sesión y ya no es el mismo archivo. "posible": no pasó por acá, pero
+ * existía antes de que arrancara Premiere y cambió después. null: nada que decir.
+ */
+function medioReescrito(st, previo, inicioPremiere) {
+  if (!st) return null;
+  if (previo) return previo.mtimeMs !== st.mtimeMs || previo.size !== st.size ? "seguro" : null;
+  return st.birthtimeMs < inicioPremiere && st.mtimeMs > inicioPremiere ? "posible" : null;
+}
+/** Los reescritos entre `rutas`: `[{ ruta, caso }]`. Sin sesión de Premiere no se sabe nada, y no se inventa. */
+function reescritosDe(rutas, sesion, archivo) {
+  if (!sesion) return [];
+  const fsx = require("fs"), previos = leerImportados(sesion, archivo), salida = [];
+  for (const r of rutas) {
+    let st = null; try { st = fsx.statSync(String(r)); } catch (e) { st = null; }
+    const caso = medioReescrito(st, previos[String(r).normalize("NFC")], sesion.inicio);
+    if (caso) salida.push({ ruta: String(r), caso: caso });
+  }
+  return salida;
+}
+
 /**
  * Manda un comando y espera la respuesta.
  *
@@ -283,6 +376,15 @@ const PREVUELO = {
         "Importar uno a medias saca un cartel modal en Premiere que traba el panel. Espera a que termine y " +
         "pedilo de nuevo. NO se ejecuto nada.";
     }
+    /* Un .mov que esta sesión de Premiere ya leyó con otro contenido: ver «UN MEDIO REESCRITO», arriba. */
+    const viejos = reescritosDe(existen, sesionPremiere()).filter((x) => x.caso === "seguro" && EXT_REBOTA_REESCRITO.test(x.ruta));
+    if (viejos.length) {
+      return `"importar": ${viejos.length === 1 ? "este archivo se importo" : "estos archivos se importaron"} en ESTA sesion de ` +
+        `Premiere y despues ${viejos.length === 1 ? "cambio" : "cambiaron"} en el disco: ${viejos.map((x) => `"${x.ruta}"`).join(", ")}. ` +
+        "Premiere guarda por ruta lo que leyo y muestra lo viejo: medido con .mov ProRes, el export salio NEGRO o con " +
+        "cuadros del archivo anterior mezclados, sin ningun aviso. Reinicia Premiere (`node herramientas/recargar.js " +
+        "--reiniciar`) o genera el archivo con un NOMBRE NUEVO. NO se ejecuto nada.";
+    }
     const rotos = existen.filter((r) => EXT_CON_FFPROBE.test(r)).map((r) => [r, noSeAbre(r)]).filter(([, m]) => m);
     if (!rotos.length) return null;
     return `"importar": ffprobe no puede abrir ${rotos.length === 1 ? "este archivo" : "estos archivos"}: ` +
@@ -430,6 +532,11 @@ async function enviar(cmd, params = {}, msTimeout = MS_TIMEOUT) {
        */
       try { await fs.unlink(ARCHIVO_COMANDO); } catch (e) { /* ya no estaba */ }
       if (r.error) throw new Error(r.error);
+      if (cmd === "importar") avisarYAnotarImportados(params, r);
+      if (cmd === "estado" || cmd === "exportar") {
+        const gb = memoriaDePremiere();
+        if (gb !== null) { r.memoriaGB = gb; r.resumen = String(r.resumen || "") + ` · Premiere ocupa ${String(gb).replace(".", ",")} GB de memoria`; }
+      }
       return r;
     }
   }
@@ -458,4 +565,26 @@ async function enviar(cmd, params = {}, msTimeout = MS_TIMEOUT) {
   );
 }
 
-module.exports = { enviar, edadDelLatido, CARPETA, PREVUELO, escritoresDe, noSeAbre, ponerTraba, sacarTraba, leerTraba, ameAbierto, premiereAbierto };
+/* Después de un `importar` que contestó: lo dudoso se AVISA en el resumen —lo seguro en .mov ya rebotó en el
+   prevuelo— y todo lo pedido que existe se anota, para reconocerlo si vuelve cambiado. */
+function avisarYAnotarImportados(params, r) {
+  try {
+    const fsx = require("fs");
+    const rutas = (typeof params.archivos === "string" ? [params.archivos] : (Array.isArray(params.archivos) ? params.archivos : []))
+      .map(String).filter((x) => { try { return fsx.statSync(x).isFile(); } catch (e) { return false; } });
+    const sesion = sesionPremiere();
+    const dudosos = reescritosDe(rutas, sesion);
+    if (dudosos.length) {
+      r.reescritos = dudosos;
+      r.resumen = String(r.resumen || "") + ` · OJO: ${dudosos.map((x) => `"${path.basename(x.ruta)}"`).join(", ")} ` +
+        (dudosos.some((x) => x.caso === "posible")
+          ? "existía antes de que arrancara Premiere y cambió después: si Premiere ya lo había leído en esta sesión "
+          : "se importó en esta sesión y después cambió en el disco: Premiere ") +
+        "puede mostrar lo VIEJO —medido con .mov ProRes: negro, o cuadros del archivo anterior—. Mirá un `frame`, y si no " +
+        "es el archivo nuevo, reiniciá Premiere o usá un nombre nuevo";
+    }
+    anotarImportados(sesion, rutas);
+  } catch (e) { /* un aviso que falla no rompe un importar que salió bien */ }
+}
+
+module.exports = { memoriaDe, medioReescrito, reescritosDe, leerImportados, anotarImportados, sesionPremiere, ARCHIVO_IMPORTADOS, enviar, edadDelLatido, CARPETA, PREVUELO, escritoresDe, noSeAbre, ponerTraba, sacarTraba, leerTraba, ameAbierto, premiereAbierto };

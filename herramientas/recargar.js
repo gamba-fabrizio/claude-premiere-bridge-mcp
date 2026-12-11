@@ -907,6 +907,25 @@ async function reiniciarPremiere() {
         }
         if (!v.miro) console.log(`  OJO: no pude mirar si quedó un cartel al reabrir: ${v.porque}.`);
       }
+      /* Y QUE EL PROYECTO HAYA VUELTO (2026-12-11). El panel carga con Premiere, no con el proyecto: una encuesta
+         de Adobe («Help improve Adobe Products») dejó a Premiere en «Initialization…» con el panel latiendo y
+         NINGÚN proyecto, y `abrirProyecto` contestaba «Failed to open the project». El chequeo de arriba mira la
+         ventana del FRENTE, y con otra app adelante no puede mirar: acá se le pregunta al panel, que no depende
+         del foco. Sin esto el reinicio decía «panel NUEVO cargado» y la tanda siguiente fallaba entera. */
+      if (ruta) {
+        const vol = await esperarProyecto(enviar, ruta);
+        if (!vol.volvio) {
+          const vs = ventanasDePremiere();
+          const otras = Array.isArray(vs) ? vs.filter((w) => !/\.prproj/i.test(String(w.titulo || ""))) : null;
+          console.error(`  EL PROYECTO NO VOLVIÓ: a los ${ESPERA_PROYECTO_S}s el panel late y ${path.basename(ruta)} no está abierto` +
+            (vol.abiertos === null ? " (el panel no contestó la lista)" : ` (abiertos: ${vol.abiertos.length})`) + ".");
+          console.error(otras === null
+            ? "  No pude leer las ventanas de Premiere."
+            : `  Ventanas de Premiere que no son un proyecto: ${otras.length ? otras.map((w) => `"${w.titulo}"`).join(", ") : "ninguna"}` +
+              " —una sin título puede ser un cartel—. Si acepta Escape, se cierra con una tecla dirigida por Keyboard Maestro.");
+          return false;
+        }
+      }
       /* El ciclo cerro entero: si habia una traba de un intento anterior, ya no corresponde. */
       if (sacarTraba()) console.log("  (se levanto la traba del transporte que habia quedado)");
       return true;
@@ -917,6 +936,27 @@ async function reiniciarPremiere() {
   const v = ruta ? ventanaDePremiere() : null;
   if (v && v.miro && !v.esProyecto) console.error(`  Y al frente de Premiere esta "${v.titulo}": resolvelo en pantalla.`);
   return false;
+}
+
+/* Si `ruta` está entre los proyectos abiertos. Las rutas de la API vienen en NFD y la del disco puede estar en
+   NFC: se comparan normalizadas, o un proyecto con acento «no volvió» nunca. */
+function proyectoVolvio(abiertos, ruta) {
+  const n = (x) => String(x || "").normalize("NFC");
+  return Array.isArray(abiertos) && abiertos.some((p) => p && p.ruta && n(p.ruta) === n(ruta));
+}
+/* Tope GENEROSO a propósito: un proyecto pesado tarda en abrir, y cortar antes sería rechazar uso correcto.
+   Corta apenas el proyecto aparece, así que en el caso normal no cuesta nada. */
+const ESPERA_PROYECTO_S = 180;
+async function esperarProyecto(enviar, ruta) {
+  let abiertos = null;
+  const hasta = Date.now() + ESPERA_PROYECTO_S * 1000;
+  while (Date.now() < hasta) {
+    try { abiertos = (await enviar("proyectosAbiertos", {}, 30000)).proyectos || []; }
+    catch (e) { /* el panel recién cargado puede no contestar la primera: se vuelve a preguntar */ }
+    if (proyectoVolvio(abiertos, ruta)) return { volvio: true, abiertos: abiertos };
+    await dormir(3000);
+  }
+  return { volvio: false, abiertos: abiertos };
 }
 
 /* Lo que queda al frente de Premiere después de reabrir. Se mira hasta cinco veces: el panel puede

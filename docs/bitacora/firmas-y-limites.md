@@ -27,6 +27,8 @@
   escribir (2026-10-20). → «A otra velocidad, la entrada de la API va en TIEMPO DE CLIP»
 - **La API no escribe la velocidad de un clip** (2026-12-11): va por `herramientas/velocidad.js`, con Keyboard
   Maestro, por menú y con el plano entero seleccionado. → «La velocidad de un clip no se escribe por la API»
+- **Un medio regenerado con el mismo nombre en la misma sesión de Premiere sale negro o con cuadros viejos**
+  (2026-12-11): el .mov rebota en `importar`, el resto avisa. → «Un medio reescrito en la misma ruta»
 - **El tamaño de la secuencia se fija con UNA forma, `RectF(0,0,w,h)`, y se reintenta**: las otras la dejan en
   0x0, y la buena a veces no aplica la primera vez tras abrir Premiere (2026-11-16). → «`resolucion` dejaba la
   secuencia en 0x0»
@@ -638,9 +640,51 @@ medidos:
   Premiere. Y no se tipea nada si la ventana del diálogo no apareció.
 
 **Medido** releyendo `clips` —la escritura es de la interfaz y la lectura de la API, así que no se confirma sola—:
-desde el video al 50 %, desde el audio al 200 % con el Timeline ya enfocado, y de vuelta al 100 %. No se probó con
-dos proyectos abiertos (rebota antes), ni la guarda del diálogo ausente, ni `--solo-clip` con un cambio real.
+desde el video al 50 %, desde el audio al 200 % con el Timeline ya enfocado, y de vuelta al 100 %. `--solo-clip` sobre un
+clip con audio lo dejó afuera, que es lo que promete.
+
+**Las guardas, por mutación.** `cambiarVelocidad` recibe por parámetro todo lo que toca el mundo, y `test.js` la corre
+con uno de mentira mirando QUÉ SALIÓ, no si tiró: diez guardas rotas a propósito, las diez mordieron. En vivo siguen
+sin dispararse la de dos proyectos y la del diálogo ausente: lo probado es que, si se dan, no sale ninguna tecla.
 
 **Un cartel que acepta Escape se cierra sin macro**: una encuesta de Adobe trabó el arranque en «Initialization…»
 —el panel latía, sin proyecto—. Se vio capturando sólo las ventanas de Premiere y se cerró con una tecla Escape
 dirigida a Premiere por `do script` de Keyboard Maestro, sin traerlo al frente.
+
+**`--reiniciar` exige que el PROYECTO haya vuelto, no sólo el panel** (2026-12-11). El panel carga con Premiere, no con
+el proyecto: con esa encuesta latía sin ninguno abierto, y el chequeo del cartel mira la ventana del FRENTE, que con
+otra app adelante no se puede mirar. `recargar.js` le pregunta al panel hasta 180 s —corta apenas aparece— y compara
+las rutas normalizadas. En vivo se midió el caso bueno; el malo no se provoca a pedido, y lo cubren tres mutaciones.
+
+## Un medio reescrito en la misma ruta, en la misma sesión de Premiere (2026-12-11)
+
+De dos reportes de uso: un `exportar` `ya` que no volvía, con Premiere en 74 GB y el panel Events sustituyendo
+cuadros e insertando negro, después de regenerar una capa ProRes 4444 con el MISMO nombre y reimportarla; y 105 GB
+en una máquina de 32 a mitad de una tanda de exports, también con capas reescritas.
+
+**Medido con la verdad de afuera** —el cuadro del MP4 exportado, medido con ffmpeg contra el de la fuente—. El
+ciclo: generar un .mov, `importar`, `armarSecuencia`, `exportar`; `borrarSecuencia`, `sacar_medios`; regenerarlo en
+la misma ruta; `importar`, `armarSecuencia`, `exportar`. Todo sin reiniciar Premiere.
+
+```
+ProRes 4444, v2 con OTRO largo               NEGRO entero; `frame` también negro
+los MISMOS bytes de v2, con otro nombre      bien
+la misma secuencia, tras reiniciar Premiere  bien
+ProRes 4444 y 422, con el MISMO largo        MEZCLA: un cuadro del archivo nuevo y los demás del VIEJO
+ProRes 4444, mismo largo, otra corrida       bien
+.mov H.264, .mp4 H.264, .png                 bien, UNA corrida cada uno
+```
+
+En todos, los tres verbos contestaron bien, con «confirmado en disco». Es intermitente —3 de 4 con ProRes— y una
+corrida buena de los otros formatos no los da por seguros. La memoria acompaña: el export de 4 s con el medio
+reescrito llevó a Premiere de 3,1 a 7,2 GB; el control con nombre nuevo no la movió. No se reprodujo el export
+trabado: salió rápido y mal, que es peor porque no avisa.
+
+**Lo que hace el transporte**, que es el que ve el disco y los procesos: anota cada ruta importada, con fecha y
+tamaño, atada a la sesión de Premiere —su pid y su hora de arranque—. Un .mov que vuelve cambiado en la misma
+sesión REBOTA; otros formatos AVISAN y piden mirar un `frame`. Lo que Premiere leyó al ABRIR el proyecto no pasó por
+`importar`: se sospecha si el archivo nació antes de que arrancara Premiere y cambió después, y sólo se avisa. Y
+`estado` y `exportar` dicen cuántos GB ocupa Premiere (`footprint`, tope de 3 s), sin umbral.
+
+**Sin medir:** `relink` y `proxy` apuntando a un archivo reescrito, un archivo reemplazado en disco SIN
+reimportarlo, cuánto tarda `footprint` con decenas de GB, y por qué a veces sale bien.

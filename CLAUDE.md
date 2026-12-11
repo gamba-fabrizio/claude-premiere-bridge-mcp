@@ -193,6 +193,9 @@ Una línea cada una. Donde hay caso, está en el archivo de `docs/bitacora/` que
   → `cuadros-y-nombres.md`
 - **Un parámetro con el mismo nombre significa lo mismo en todos los verbos**: `pistaAudio` es
   1-based en todos (A1 es 1).
+- **Un medio regenerado va con NOMBRE NUEVO o con Premiere reiniciado**: reescrito en la misma ruta y reimportado en
+  la misma sesión, un .mov ProRes exportó negro o con cuadros del archivo viejo, con los tres verbos contestando bien.
+  `importar` lo rebota y `estado` dice la memoria de Premiere. → `firmas-y-limites.md`
 - **Premiere devuelve los nombres en NFC y las rutas en NFD.** Se compara normalizando, y una ruta
   que devolvió la API se pasa tal cual, nunca retipeada. → `cuadros-y-nombres.md`
 - **Un clip FUERA DE ORDEN en la lista de su pista no se dibuja ni se exporta**: `createMoveAction` no

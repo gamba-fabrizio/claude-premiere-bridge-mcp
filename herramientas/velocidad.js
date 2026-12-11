@@ -95,16 +95,26 @@ function ventanasDePremiere() {
   catch (e) { return null; }
 }
 const esDialogo = (t) => /speed/i.test(t) && /duration/i.test(t);
-async function esperarDialogo(abierto) {
-  const hasta = Date.now() + ESPERA_DIALOGO;
+async function esperarDialogo(d, abierto) {
+  const hasta = Date.now() + d.esperaDialogo;
   let vs = null;
-  while (Date.now() < hasta) {
-    vs = ventanasDePremiere();
+  do {
+    vs = d.ventanas();
     if (Array.isArray(vs) && vs.some(esDialogo) === abierto) return { ok: true, ventanas: vs };
-    await dormir(400);
-  }
+    await d.dormir(400);
+  } while (Date.now() < hasta);
   return { ok: false, ventanas: vs };
 }
+
+/* Lo que toca el mundo, junto y por parámetro: `test.js` corre `cambiarVelocidad` con un mundo de mentira y
+   comprueba, guarda por guarda, que cuando una frena NO salió ninguna tecla. Una guarda que sólo se leyó no es
+   una guarda. */
+const MUNDO = {
+  enviar: enviar, menu: menu, tecla: tecla, tipear: tipear, dormir: dormir, ventanas: ventanasDePremiere,
+  alFrente: appAlFrente, bloqueada: pantallaBloqueada, kmCorre: () => corriendo("Keyboard Maestro Engine"),
+  traerPremiere: () => { execFileSync("open", ["-a", APP_PREMIERE], { timeout: 15000 }); },
+  decir: (t) => console.log(t), esperaDialogo: ESPERA_DIALOGO,
+};
 
 function argumentos(argv) {
   const a = { soloClip: false };
@@ -128,12 +138,14 @@ function argumentos(argv) {
 const clave = (c) => `${c.pista}[${c.indice}]`;
 const foto = (c) => JSON.stringify([c.nombre, c.cuadros && c.cuadros.desde, c.cuadros && c.cuadros.hasta, c.entrada, c.velocidad]);
 
-async function principal() {
-  const a = argumentos(process.argv.slice(2));
+/* Devuelve el código de salida: 0 bien, 2 el plano no quedó entero a la velocidad pedida, 3 cambió algo ajeno. Lo que
+   frena antes de escribir, tira. */
+async function cambiarVelocidad(a, d) {
+  const enviar = d.enviar, menu = d.menu, tecla = d.tecla, tipear = d.tipear, dormir = d.dormir, appAlFrente = d.alFrente;
   const g = { proyecto: a.proyecto, secuencia: a.secuencia };
 
-  if (pantallaBloqueada()) throw new Error("la pantalla está bloqueada (o corre el protector): Keyboard Maestro no inyecta nada y no avisa. No mandé nada.");
-  if (!corriendo("Keyboard Maestro Engine")) throw new Error("Keyboard Maestro Engine no está corriendo. No mandé nada.");
+  if (d.bloqueada()) throw new Error("la pantalla está bloqueada (o corre el protector): Keyboard Maestro no inyecta nada y no avisa. No mandé nada.");
+  if (!d.kmCorre()) throw new Error("Keyboard Maestro Engine no está corriendo. No mandé nada.");
 
   const abiertos = (await enviar("proyectosAbiertos", { proyecto: a.proyecto })).proyectos || [];
   if (abiertos.length !== 1) {
@@ -150,7 +162,7 @@ async function principal() {
 
   /* EL FOCO, POR MENÚ. Va antes de seleccionar: activar el Timeline puede mover la selección, y la del bridge no
      mueve el foco. */
-  execFileSync("open", ["-a", APP_PREMIERE], { timeout: 15000 });
+  d.traerPremiere();
   await dormir(1500);
   const frente = appAlFrente();
   if (frente !== BUNDLE_PREMIERE) throw new Error(`Premiere no quedó al frente (está ${frente || "?"}). No mandé nada.`);
@@ -171,7 +183,7 @@ async function principal() {
   if (appAlFrente() !== BUNDLE_PREMIERE) throw new Error("Premiere dejó de estar al frente. No abrí el diálogo.");
 
   menu("Clip", "Speed/Duration...");
-  const abrio = await esperarDialogo(true);
+  const abrio = await esperarDialogo(d, true);
   if (!abrio.ok) {
     throw new Error("GUARDA: el diálogo de Speed/Duration no apareció, así que NO tipeé nada. Ventanas de Premiere: " +
       (Array.isArray(abrio.ventanas) ? abrio.ventanas.map((t) => `"${t}"`).join(", ") : "no se pudieron leer") +
@@ -181,7 +193,7 @@ async function principal() {
   tipear(String(a.pct));
   await dormir(PAUSA);
   tecla(36);   // Return
-  const cerro = await esperarDialogo(false);
+  const cerro = await esperarDialogo(d, false);
   if (!cerro.ok) throw new Error("el diálogo de Speed/Duration SIGUE ABIERTO después del Enter: quedó en pantalla, miralo antes de seguir.");
   await dormir(PAUSA);
 
@@ -196,16 +208,18 @@ async function principal() {
   }
   const ajenos = despues.filter((c) => plano.indexOf(clave(c)) === -1 && (!porClave.has(clave(c)) || foto(porClave.get(clave(c))) !== foto(c)));
   const d0 = despues.find((c) => clave(c) === clave(objetivo));
-  console.log(`${clave(objetivo)} "${objetivo.nombre}": v${objetivo.velocidad} ${objetivo.desde}–${objetivo.hasta} s → ` +
+  d.decir(`${clave(objetivo)} "${objetivo.nombre}": v${objetivo.velocidad} ${objetivo.desde}–${objetivo.hasta} s → ` +
     `v${d0 ? d0.velocidad : "?"} ${d0 ? d0.desde : "?"}–${d0 ? d0.hasta : "?"} s · plano: ${plano.join(", ")}` +
     (a.soloClip ? " (--solo-clip: los vinculados NO se tocaron)" : "") + " · 1 Cmd+Z lo deshace");
-  if (despues.length !== antes.length) console.log(`OJO: había ${antes.length} clips y ahora hay ${despues.length}.`);
-  if (ajenos.length) console.log("OJO, CAMBIÓ LO QUE NO ERA DEL PLANO: " + ajenos.map((c) => `${clave(c)} "${c.nombre}"`).join(", "));
-  if (malos.length) { console.log("NO ENTRÓ EN TODO EL PLANO: " + malos.join(", ")); process.exit(2); }
-  process.exit(ajenos.length || despues.length !== antes.length ? 3 : 0);
+  if (despues.length !== antes.length) d.decir(`OJO: había ${antes.length} clips y ahora hay ${despues.length}.`);
+  if (ajenos.length) d.decir("OJO, CAMBIÓ LO QUE NO ERA DEL PLANO: " + ajenos.map((c) => `${clave(c)} "${c.nombre}"`).join(", "));
+  if (malos.length) { d.decir("NO ENTRÓ EN TODO EL PLANO: " + malos.join(", ")); return 2; }
+  return ajenos.length || despues.length !== antes.length ? 3 : 0;
 }
 
 if (require.main === module) {
-  principal().catch((e) => { console.error("ERROR: " + (e && e.message ? e.message : e)); process.exit(1); });
+  Promise.resolve().then(() => cambiarVelocidad(argumentos(process.argv.slice(2)), MUNDO))
+    .then((codigo) => process.exit(codigo))
+    .catch((e) => { console.error("ERROR: " + (e && e.message ? e.message : e)); process.exit(1); });
 }
-module.exports = { argumentos, esDialogo };
+module.exports = { argumentos, esDialogo, cambiarVelocidad };

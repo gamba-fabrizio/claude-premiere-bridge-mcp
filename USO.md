@@ -50,11 +50,9 @@ en `CLAUDE.md`.
   sale dos veces, con el timeline limpio—, también a otra velocidad: los invertidos los cuenta como sin
   medir. Verificar cada paso no verifica la tanda.
 - **Una pista MUTEADA es lo que había AL LEER**, y el editor la cambia con la M: antes de decírselo, o de
-  exportar contándolo, releé. El 2026-10-22 un aviso de siete minutos atrás se repitió como actual, el
-  editor ya la había desmuteado, y se anotó como bug algo que `isMuted` leía bien.
+  exportar contándolo, releé. Un aviso de siete minutos atrás se repitió como actual y ya no era cierto.
 - **Un clip FUERA DE ORDEN en la lista de su pista no se dibuja ni sale en el export**, aunque `clips`
-  lo lea en su lugar. Lo dejaba `cortar` hasta el 2026-09-30, y lo deja cualquier movimiento por API que
-  pasa por encima de un vecino —`editar` ahora lo rebota—. `revisar` lo marca `FUERA DE ORDEN`. Se
+  lo lea en su lugar. Lo deja cualquier movimiento por API que pasa por encima de un vecino —`editar` lo rebota—. `revisar` lo marca `FUERA DE ORDEN`. Se
   repara DUPLICANDO la secuencia, si no está anidada en otra: medido con `duplicarSecuencia`, que no es
   herramienta MCP a propósito, así que se corre por el transporte directo, o lo hace el editor
   con Duplicar. Mover el clip a mano en Premiere también lo reordena.
@@ -94,16 +92,14 @@ en `CLAUDE.md`.
   `sinAudio: true`: el audio va a una pista propia y se saca (2 Cmd+Z); cuenta en el tope de `borrar`.
 - **Un medio sin video no pone nada en V**: su clip se busca en la pista de audio.
 - **Un medio se pide por su nombre EXACTO, con la extensión**: el exacto gana; sin exacto vale un parcial si
-  engancha UN solo medio, y si engancha más rebota nombrándolos, antes de escribir (hasta el 2026-11-16 iba el
-  primero del panel: pedir «X» ponía «X v2»). Dos con el MISMO nombre: va el primero. `bins` con un parcial mueve
-  TODOS y los nombra (`porParcial`), y `bin: "/"` es la raíz, para devolver lo que se movió de más.
-- **`importar` rebota un archivo que se está escribiendo** —cambió hace menos de 5 s, o un proceso lo
-  tiene abierto para escribir— y un .mov, .mp4 o .wav ROTO que ffprobe no abre: los dos sacaban el modal
-  «File Import Failure», que traba el panel hasta que alguien aprieta OK. Otros formatos no se miran.
+  engancha UN solo medio, y si engancha más rebota nombrándolos, antes de escribir. Dos con el MISMO nombre: va el
+  primero. `bins` con un parcial mueve TODOS y los nombra (`porParcial`), y `bin: "/"` es la raíz, para devolver lo que se movió de más.
+- **`importar` rebota un archivo que se está escribiendo** o un .mov, .mp4 o .wav ROTO —sacaban un modal que traba el
+  panel—, y un .mov REGENERADO con el mismo nombre en la misma sesión de Premiere: sale negro o con cuadros viejos y
+  nada avisa. Lo regenerado va con NOMBRE NUEVO o reiniciando Premiere; en otros formatos avisa: mirá un `frame`.
 - **`borrar` rebota desde el 6º borrado en 60 s.** Vaciar una pista es seleccionarla y Delete en
   Premiere, o `borrarSecuencia` + `armarSecuencia`. Nunca barrerla, y menos con solapes: tiró
-  Premiere. Y deja la selección VACÍA (`seleccionVaciada`): hasta el 2026-09-24 dejaba adentro el
-  clip borrado, y la edición siguiente en ese lugar tiraba Premiere. **Con el candado en una pista
+  Premiere. Y deja la selección VACÍA (`seleccionVaciada`). **Con el candado en una pista
   del plano**, saca lo de las otras y deja ése: lo dice, nombra la pista y cuántos Cmd+Z lo reponen.
 - **`armarSecuencia` crea aunque el nombre exista**, no reemplaza. `fragmentos` son `{desde, hasta, medio}` en
   segundos de FUENTE; `capas`, `{en, dura, pista, medio, desde, pistaAudio}`. Pone los fps y el formato del reloj que
@@ -112,7 +108,7 @@ en `CLAUDE.md`.
   entero. Si el largo releído en cuadros no es el pedido, lo dice (`largoDistinto`); `colocarLote`, igual. Y Premiere
   corta el nombre después del último punto: `secuencia` trae el que quedó. Si se corta a mitad, el error dice qué
   secuencia dejó y con cuántos fragmentos y capas. Los in/out de los medios los devuelve a como estaban (`inOut` dice
-  cuántos): hasta el 2026-09-24 los limpiaba, y un PNG limpiado entra con DOCE HORAS. Un still que ya quedó así NO se
+  cuántos): un PNG con los in/out LIMPIADOS entra con DOCE HORAS. Un still que ya quedó así NO se
   arregla reimportándolo —`importar` saltea lo que ya está—: se cura con `in_out_medio` `entrada: 0, salida: 5`. Y no
   se lo reconoce leyéndolo: se lee "sin marca", igual que un video sano; lo delata insertarlo en una secuencia
   descartable. Si dos fragmentos SEGUIDOS del mismo medio se pisan en la fuente, avisa (`pisados`): ese tramo va a
@@ -202,7 +198,7 @@ en `CLAUDE.md`.
 - **Con la pantalla bloqueada no entra ningún macro de Keyboard Maestro**, y con el Privacy Mode de
   Jump fallan los que buscan por imagen. Los dos fallan callados. El protector de pantalla marca la
   sesión como bloqueada aunque no tenga contraseña: `--reiniciar` lo saca y vuelve a mirar, y si la marca
-  sigue —pasó con el protector el 2026-10-18— lo dice: hay que sacarlo en la máquina, con un clic.
+  sigue lo dice: hay que sacarlo en la máquina, con un clic.
 - **Con Premiere tapado entero por otra ventana, oculto o con el protector, macOS lo FRENA (App Nap)**:
   al minuto, el panel pasa a dar una vuelta cada 10 a 20 s, y cada llamada tarda eso. Contesta, lento.
   Si igual sale "el panel no latió", el error dice la vuelta del latido: si subió en la llamada
@@ -210,8 +206,7 @@ en `CLAUDE.md`.
   está usando otra cosa—. Sin el proceso de Premiere, el error lo dice al instante. Para una tanda
   desatendida, `caffeinate -d`, por el protector. Sin App Nap
   (`defaults write com.adobe.PremierePro.26 NSAppSleepDisabled -bool YES`, y reiniciar Premiere) late
-  normal tapado, medido, a cambio de ~3 % de CPU quieto, y en esta máquina está puesta desde el
-  2026-10-07. Va por el bundle id: un Premiere 27 vuelve a dormirse hasta que se la pone de nuevo.
+  normal tapado, medido, a cambio de ~3 % de CPU quieto, y en esta máquina está puesta. Va por el bundle id: un Premiere 27 vuelve a dormirse hasta que se la pone de nuevo.
 - **A Media Encoder no se lo cierra mientras arranca**: un `quit` a los 21 s de abrirlo lo tiró, y ya
   arrancado cierra limpio con el `quit` común. Que el proceso se haya ido no prueba que cerró bien: mirá
   si quedó un `.ips` nuevo en `~/Library/Logs/DiagnosticReports`.
