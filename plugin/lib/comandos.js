@@ -6277,6 +6277,25 @@ async function seleccionar(params) {
   const objetivo = encontrado.clip;
   const dondeEsta = { pista: encontrado.pista, indice: encontrado.indice, nombre: encontrado.nombre };
 
+  /*
+   * `vinculados: true` suma a la selección el resto del PLANO (2026-12-11). Sin esto se selecciona UN clip, y lo
+   * que el editor —o un macro— le hace a la selección va sólo a ése: un Speed/Duration por Keyboard Maestro puso
+   * el video al 50 % y dejó su audio vinculado a 1x, la mitad de largo y sin aviso. Los socios salen de
+   * `sociosDe`, el único emparejador; y si no puede decir de quién es el audio, REBOTA antes de tocar la
+   * selección: medio plano seleccionado es justo lo que esto viene a evitar.
+   */
+  let socios = [];
+  if (params.vinculados === true) {
+    const r = (await sociosDe(sequence, [objetivo], await esClipDeVideo(objetivo)))[0];
+    if (r.motivo) {
+      throw new Error(
+        `No se seleccionó nada: no se pueden deducir los vinculados de ${dondeEsta.pista}[${dondeEsta.indice}] ` +
+        `"${dondeEsta.nombre}" — ${r.motivo}. Sin \`vinculados\` se selecciona sólo ese clip.`
+      );
+    }
+    socios = r.socios;
+  }
+
   // 2) Armar la selección. Las vías, de la más limpia a la más artesanal.
   const intentos = [];
   let via = null;
@@ -6300,6 +6319,10 @@ async function seleccionar(params) {
       // prueban las dos formas antes de descartar la vía entera.
       try { s.addItem(objetivo); }
       catch (e) { s.addItem(objetivo, true); }
+      for (const so of socios) {
+        try { s.addItem(so.clip); }
+        catch (e) { s.addItem(so.clip, true); }
+      }
       await sequence.setSelection(s);
       via = armar[i][0];
     } catch (e) {
@@ -6337,6 +6360,28 @@ async function seleccionar(params) {
   let quedo = false;
   for (const x of enSeleccion) if (await esElObjetivo(x)) { quedo = true; break; }
 
+  /* Los socios se releen igual que el objetivo: por identidad, o por arranque y nombre entre los que NO son el
+     objetivo. Y se CUENTAN: con uno de menos la selección es medio plano, y se dice cuál faltó. */
+  const sociosFaltan = [];
+  for (const so of socios) {
+    let esta = enSeleccion.indexOf(so.clip) !== -1;
+    if (!esta) {
+      let ini = null;
+      try { ini = String((await so.clip.getStartTime()).ticks); } catch (e) { ini = null; }
+      const esV = so.pista.charAt(0) === "V";
+      const nPista = Number(so.pista.slice(1)) - 1;
+      for (const x of enSeleccion) {
+        try {
+          if (String((await x.getStartTime()).ticks) !== ini) continue;
+          if ((await esClipDeVideo(x)) !== esV) continue;
+          if (indicePista(await x.getTrackIndex()) === nPista) { esta = true; break; }
+        } catch (e) { /* no se pudo leer: no cuenta como presente */ }
+      }
+    }
+    if (!esta) sociosFaltan.push(`${so.pista}[${so.indice}]`);
+  }
+  const sociosTxt = socios.map((so) => `${so.pista}[${so.indice}]`);
+
   if (!quedo && !via) {
     let ofrece = [];
     try { ofrece = Object.getOwnPropertyNames(ppro.TrackItemSelection).sort(); } catch (e) { /* nada */ }
@@ -6348,13 +6393,22 @@ async function seleccionar(params) {
 
   return {
     resumen: quedo
-      ? `Seleccionado "${dondeEsta.nombre}" en ${dondeEsta.pista}[${dondeEsta.indice}] (vía ${via}).`
+      ? `Seleccionado "${dondeEsta.nombre}" en ${dondeEsta.pista}[${dondeEsta.indice}] (vía ${via}).` +
+        (params.vinculados === true
+          ? (socios.length
+              ? (sociosFaltan.length
+                  ? ` De sus ${socios.length} vinculado(s) NO QUEDARON en la selección: ${sociosFaltan.join(", ")}.`
+                  : ` Con sus ${socios.length} vinculado(s): ${sociosTxt.join(", ")}.`)
+              : " No tiene vinculados.")
+          : "")
       : `setSelection no tiró (vía ${via}) pero ${dondeEsta.pista}[${dondeEsta.indice}] NO está en la selección: ` +
         `el seleccionado es ${nombreAhora ? `"${nombreAhora}"` : "ninguno"}` +
         (nombreAhora === dondeEsta.nombre ? ", OTRO clip con el mismo nombre" : "") + ". NO SE SELECCIONÓ.",
     pedido: dondeEsta,
     seleccionadoAhora: nombreAhora,
     quedo: quedo,
+    vinculados: params.vinculados === true ? sociosTxt : undefined,
+    vinculadosFaltan: params.vinculados === true ? sociosFaltan : undefined,
     via: via,
     intentos: intentos
   };
@@ -15425,7 +15479,7 @@ const PARAMS_DE = {
   frame: ["ancho"],
   playhead: ["segundos"],
   clips: ["pista"],
-  seleccionar: ["indice", "nombre", "pista"],
+  seleccionar: ["indice", "nombre", "pista", "vinculados"],
   efectos: ["indice", "nombre", "pista"],
   param: ["efecto", "indice", "indiceEfecto", "nombre", "param", "pista", "valor", "x", "y"],
   editar: ["apagado", "desde", "entrada", "indice", "nombre", "pista", "salida", "vinculados"],

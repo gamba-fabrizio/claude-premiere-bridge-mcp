@@ -228,8 +228,7 @@ parchear_corte.py        aplica correcciones a un plan sin replanificar lo que n
 revisar_medios.js        los defectos del material antes de armar: rotación, fps, resoluciones
 sincro.py                el offset de cada clip contra el tema, por audio
 grilla_angulos.js        qué muestra cada ángulo en cada instante del tema
-audio.js                 transcribe (`--motor premiere|scribe|whisper`). No pisa la de otro
-                         motor: rebota antes de transcribir (`--pisar` la reemplaza)
+audio.js                 transcribe (`--motor premiere|scribe|whisper`). No pisa la de otro motor: rebota (`--pisar`)
 cotejar_transcripcion.js dónde discrepan dos transcripciones: la lista de lo que hay que oír
 fusionar_transcripcion.js un borrador fusionado, con la fuente de cada palabra
 timeline_subtitulos.js,  subtítulos de HABLA: la línea de tiempo —por el bridge, o del .prproj
@@ -240,6 +239,7 @@ proxies.js               genera o adjunta proxies (`--perfil prores|h264`, `--pr
 locucion.js, musica.js,  ElevenLabs. La key sale solo de $ELEVENLABS_API_KEY, y se consulta
 sonido.js                antes de gastar créditos
 recargar.js              recarga o reinicia Premiere y comprueba que el panel volvió
+velocidad.js             la velocidad de un clip CON su audio vinculado, por Keyboard Maestro: trae Premiere al frente
 ```
 
 ## Si encontrás un bug del bridge

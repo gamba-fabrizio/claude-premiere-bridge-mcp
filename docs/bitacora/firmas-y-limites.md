@@ -25,6 +25,8 @@
   positivo. → «Lo que el `.prproj` tiene», «Tres falsos negativos»
 - **A otra velocidad, la entrada de la API va en tiempo de clip**: fuente ÷ velocidad, al leer y al
   escribir (2026-10-20). → «A otra velocidad, la entrada de la API va en TIEMPO DE CLIP»
+- **La API no escribe la velocidad de un clip** (2026-12-11): va por `herramientas/velocidad.js`, con Keyboard
+  Maestro, por menú y con el plano entero seleccionado. → «La velocidad de un clip no se escribe por la API»
 - **El tamaño de la secuencia se fija con UNA forma, `RectF(0,0,w,h)`, y se reintenta**: las otras la dejan en
   0x0, y la buena a veces no aplica la primera vez tras abrir Premiere (2026-11-16). → «`resolucion` dejaba la
   secuencia en 0x0»
@@ -614,3 +616,31 @@ rebota. Lo que NO ve es lo que el editor haga a mano en esos segundos: no se ope
 
 **Sin medir**: un proyecto pesado, y los clips fusionados, que hacen rebotar la llamada entera.
 
+## La velocidad de un clip no se escribe por la API (2026-12-11)
+
+**Reflejado en 26.5 sin llamar a nada.** `VideoClipTrackItem` (31 nombres) y `AudioClipTrackItem` (29) sólo tienen
+`getSpeed` e `isSpeedReversed`; `SequenceEditor` (16), nada; en los 71 nombres del módulo ninguno dice speed, remap,
+stretch ni retime. Y Time Remapping no está en la cadena de componentes: un video trae Opacity y Motion, su audio
+Volume y Channel Volume, a 1x y también al 50 % —dos casos—. **Sin medir:** un clip con keyframes de Time Remapping
+puestos a mano.
+
+Lo único que la cambia es el diálogo Clip > Speed/Duration, que es interfaz: `herramientas/velocidad.js` lo maneja
+con Keyboard Maestro. Una primera versión, con el atajo del diálogo y Shift+3 para enfocar, tenía dos agujeros
+medidos:
+
+- **Dejaba el audio vinculado afuera.** `seleccionar` tomaba UN clip, así que el diálogo puso el video al 50 %
+  (0–16 s) y dejó su audio a 1x (0–8 s), y el resultado se informaba como bueno. `seleccionar` acepta ahora
+  `vinculados: true`, que suma los socios de `sociosDe` y rebota sin seleccionar si no se pueden deducir; la
+  herramienta exige que TODO el plano quede a la velocidad pedida.
+- **Shift+3 no enfoca, alterna.** Con el Timeline ya enfocado pasa a la secuencia siguiente, y con dos proyectos
+  abiertos saltó de proyecto: el porcentaje cayó en un clip de otro trabajo. El foco va por menú
+  —Window > Timelines > la secuencia— y el diálogo también, con la acción de menú de Keyboard Maestro dirigida a
+  Premiere. Y no se tipea nada si la ventana del diálogo no apareció.
+
+**Medido** releyendo `clips` —la escritura es de la interfaz y la lectura de la API, así que no se confirma sola—:
+desde el video al 50 %, desde el audio al 200 % con el Timeline ya enfocado, y de vuelta al 100 %. No se probó con
+dos proyectos abiertos (rebota antes), ni la guarda del diálogo ausente, ni `--solo-clip` con un cambio real.
+
+**Un cartel que acepta Escape se cierra sin macro**: una encuesta de Adobe trabó el arranque en «Initialization…»
+—el panel latía, sin proyecto—. Se vio capturando sólo las ventanas de Premiere y se cerró con una tecla Escape
+dirigida a Premiere por `do script` de Keyboard Maestro, sin traerlo al frente.

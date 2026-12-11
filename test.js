@@ -613,7 +613,7 @@ if (!fs.existsSync(rutaAudio)) {
  */
 for (const h of ["leer.js", "armar.js", "verificar.js", "suplentes.js", "construir.js",
                  "comparar_corte.js", "exportar_dc.js", "revisar_medios.js",
-                 "plancha_corte.js", "cotejar_export.js"]) {
+                 "plancha_corte.js", "cotejar_export.js", "velocidad.js"]) {
   const ruta = path.join(raiz, "herramientas", h);
   if (!fs.existsSync(ruta)) { mal(`falta \`herramientas/${h}\``); continue; }
   // Se miran los COMENTARIOS aparte: las notas citan los prefijos de las dos

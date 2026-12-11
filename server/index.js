@@ -572,13 +572,18 @@ server.registerTool(
       nombre: z.string().optional().describe("Parte del nombre del clip. No distingue mayúsculas."),
       pista: z.union([z.number().int().min(1), z.string()]).optional()
         .describe("Pista como en el timeline: 1 o \"V1\" es V1, \"A1\" es la primera de audio."),
-      indice: z.number().int().min(0).optional().describe("Índice dentro de la pista, de premiere_clips.")
+      indice: z.number().int().min(0).optional().describe("Índice dentro de la pista, de premiere_clips."),
+      vinculados: z.boolean().optional().describe(
+        "Con true selecciona también el resto del plano: el audio vinculado de un video, o el video y los otros " +
+        "streams de un audio. Sin esto, SÓLO el clip nombrado: lo que se le haga a la selección —a mano o con un " +
+        "macro— deja al resto del plano afuera. Si los vinculados no se pueden deducir, rebota sin seleccionar nada."
+      )
     })
   },
   async (args) => {
     try {
       const r = await enviar("seleccionar", args);
-      return texto(r.resumen, r.pedido);
+      return texto(r.resumen, { pedido: r.pedido, quedo: r.quedo, vinculados: r.vinculados, vinculadosFaltan: r.vinculadosFaltan });
     } catch (e) {
       return fallo(e);
     }

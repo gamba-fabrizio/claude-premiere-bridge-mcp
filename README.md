@@ -629,6 +629,22 @@ Probado en las dos direcciones: contra un timeline con **cinco ediciones puestas
 las cinco y nada más; y contra los tres cortes sin editar (26, 28 y 23 clips) informa "sin
 cambios".
 
+## `herramientas/velocidad.js` — la velocidad de un clip, por Keyboard Maestro
+
+La API no escribe la velocidad (reflejado el 2026-12-11: sólo `getSpeed`). Esto abre el diálogo
+Clip > Speed/Duration por menú, tipea el porcentaje y relee la secuencia entera.
+
+```
+node herramientas/velocidad.js --proyecto <nombre> --secuencia <nombre> --pista V1 --indice 0 --pct 50 [--solo-clip]
+```
+
+- Selecciona el **plano entero** (`seleccionar` con `vinculados: true`): el video con su audio, o desde un
+  audio el video y los otros streams. `--solo-clip` toca sólo el nombrado, y lo dice.
+- El foco va por **menú** (Window > Timelines > la secuencia), no por Shift+3, que con el Timeline ya
+  enfocado pasa a la secuencia siguiente.
+- No tipea si el diálogo no apareció, exige un solo proyecto abierto, y al final compara todos los clips.
+- **Trae Premiere al frente** y necesita la pantalla desbloqueada y Keyboard Maestro Engine. Es un Cmd+Z.
+
 ## `herramientas/revisar_medios.js` — qué defectos trae el material antes de armar
 
 `revisar` mira la secuencia ya armada. Esto mira el material **antes**, que es donde estos
